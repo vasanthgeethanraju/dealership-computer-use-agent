@@ -1,0 +1,34 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color: #172b42;
+  background: #f2f5f8;
+  line-height: 1.5;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+.container { width: min(100% - 2rem, 800px); margin: 0 auto; }
+.site-header { padding: 1.5rem 0; color: #fff; background: #172b42; }
+h1, h2, p { margin-top: 0; }
+h1 { margin-bottom: 0.25rem; font-size: 1.75rem; }
+h2 { font-size: 1.3rem; }
+.site-header p { margin-bottom: 0; color: #d8e3f0; }
+main { padding: 2rem 0; }
+.card { padding: 1.5rem; margin-bottom: 1.5rem; border: 1px solid #d7dfe8; border-radius: 8px; background: #fff; }
+.vehicle-details { display: flex; flex-wrap: wrap; gap: 1rem 3rem; margin-bottom: 1.5rem; }
+dt, label { font-weight: 650; }
+dd { margin: 0.25rem 0 1rem; }
+.hint { color: #526377; }
+#findings-help { margin: 0.35rem 0 0.75rem; }
+textarea { display: block; width: 100%; padding: 0.75rem; border: 1px solid #6b7b8d; border-radius: 4px; resize: vertical; font: inherit; color: inherit; }
+textarea[aria-invalid="true"] { border-color: #a52020; }
+.actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 1rem; }
+button { min-height: 44px; padding: 0.65rem 1.1rem; border: 1px solid #174e8a; border-radius: 4px; background: #174e8a; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+button:hover { background: #103b6b; }
+button.secondary { background: #fff; color: #174e8a; }
+button.secondary:hover { background: #edf3fa; }
+:focus-visible { outline: 3px solid #b05d00; outline-offset: 3px; }
+.error { color: #a52020; margin: 0.5rem 0 0; }
+.status { color: #17613b; margin: 1rem 0 0; }
+.status:empty { display: none; }
+#saved-findings { white-space: pre-wrap; overflow-wrap: anywhere; }
