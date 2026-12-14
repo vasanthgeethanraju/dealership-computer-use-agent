@@ -2,8 +2,9 @@ import { mkdir } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type BrowserContext, type Page } from "playwright";
+import { assertSafePage, MOCK_ORIGIN, restrictBrowser } from "./browser-safety.js";
 
-const DEMO_URL = "http://127.0.0.1:3000";
+const DEMO_URL = MOCK_ORIGIN;
 const screenshotsDirectory = fileURLToPath(new URL("../screenshots/", import.meta.url));
 
 export async function launchBrowser(options: { headless?: boolean } = {}) {
@@ -25,16 +26,20 @@ export async function launchBrowser(options: { headless?: boolean } = {}) {
     context = await browser.newContext({
       viewport: { width: 1280, height: 1000 },
       deviceScaleFactor: 1,
+      acceptDownloads: false,
+      serviceWorkers: "block",
     });
     context.setDefaultTimeout(10_000);
     context.setDefaultNavigationTimeout(15_000);
     const page = await context.newPage();
+    await restrictBrowser(context, page);
 
     try {
       const response = await page.goto(DEMO_URL, { waitUntil: "load" });
       if (!response?.ok()) {
         throw new Error(`Unexpected HTTP status: ${response?.status() ?? "no response"}`);
       }
+      assertSafePage(page);
     } catch (error) {
       throw new Error(
         `Unable to load ${DEMO_URL}. Start the local server with "npm run demo" in another terminal and try again.`,
@@ -51,6 +56,7 @@ export async function launchBrowser(options: { headless?: boolean } = {}) {
 }
 
 export async function captureScreenshot(page: Page, filename?: string): Promise<Buffer> {
+  assertSafePage(page);
   if (filename !== undefined) {
     if (basename(filename) !== filename || !filename.endsWith(".png")) {
       throw new Error("Use a .png screenshot filename without directories.");
@@ -58,10 +64,14 @@ export async function captureScreenshot(page: Page, filename?: string): Promise<
     await mkdir(screenshotsDirectory, { recursive: true });
   }
 
-  return page.screenshot({
+  assertSafePage(page);
+  const screenshot = await page.screenshot({
     type: "png",
     fullPage: false,
+    scale: "css",
     path: filename === undefined ? undefined : join(screenshotsDirectory, filename),
     timeout: 10_000,
   });
+  assertSafePage(page);
+  return screenshot;
 }
