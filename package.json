@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "tsx src/index.ts",
     "demo": "tsx src/server.ts",
+    "browser:demo": "tsx src/browser-demo.ts",
     "build": "tsc",
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit"

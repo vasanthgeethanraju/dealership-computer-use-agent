@@ -1,0 +1,67 @@
+import { mkdir } from "node:fs/promises";
+import { basename, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium, type BrowserContext, type Page } from "playwright";
+
+const DEMO_URL = "http://127.0.0.1:3000";
+const screenshotsDirectory = fileURLToPath(new URL("../screenshots/", import.meta.url));
+
+export async function launchBrowser(options: { headless?: boolean } = {}) {
+  const browser = await chromium.launch({
+    headless: options.headless ?? false,
+    timeout: 15_000,
+  });
+  let context: BrowserContext | undefined;
+
+  async function close() {
+    try {
+      await context?.close();
+    } finally {
+      await browser.close();
+    }
+  }
+
+  try {
+    context = await browser.newContext({
+      viewport: { width: 1280, height: 1000 },
+      deviceScaleFactor: 1,
+    });
+    context.setDefaultTimeout(10_000);
+    context.setDefaultNavigationTimeout(15_000);
+    const page = await context.newPage();
+
+    try {
+      const response = await page.goto(DEMO_URL, { waitUntil: "load" });
+      if (!response?.ok()) {
+        throw new Error(`Unexpected HTTP status: ${response?.status() ?? "no response"}`);
+      }
+    } catch (error) {
+      throw new Error(
+        `Unable to load ${DEMO_URL}. Start the local server with "npm run demo" in another terminal and try again.`,
+        { cause: error },
+      );
+    }
+
+    return { browser, context, page, close };
+  } catch (error) {
+    // Also clean up if context creation or initial navigation fails.
+    await close();
+    throw error;
+  }
+}
+
+export async function captureScreenshot(page: Page, filename?: string): Promise<Buffer> {
+  if (filename !== undefined) {
+    if (basename(filename) !== filename || !filename.endsWith(".png")) {
+      throw new Error("Use a .png screenshot filename without directories.");
+    }
+    await mkdir(screenshotsDirectory, { recursive: true });
+  }
+
+  return page.screenshot({
+    type: "png",
+    fullPage: false,
+    path: filename === undefined ? undefined : join(screenshotsDirectory, filename),
+    timeout: 10_000,
+  });
+}

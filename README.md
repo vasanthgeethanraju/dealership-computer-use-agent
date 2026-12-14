@@ -12,7 +12,7 @@ cp .env.example .env
 npm run dev
 ```
 
-Step 1 provides project scaffolding. Step 2 adds the local mock website below. Browser automation, the AI agent, and OpenAI API calls are not implemented.
+Step 1 provides project scaffolding. Step 2 adds the local mock website below. Step 3 adds a deterministic Playwright browser demo. The AI agent and OpenAI API calls are not implemented.
 
 Useful commands:
 
@@ -66,3 +66,45 @@ curl -i http://127.0.0.1:3000/missing
 ```
 
 The first three should return 200 with HTML, CSS, and JavaScript content types; `/missing` should return 404. Repeat after starting the compiled server to check its public files too.
+
+## Step 3: Playwright browser demo
+
+Chromium must already be installed for the existing Playwright dependency. No API key is needed.
+
+In terminal 1, start the mock dealership server and leave it running:
+
+```bash
+npm run demo
+```
+
+In terminal 2, launch the browser demo:
+
+```bash
+npm run browser:demo
+```
+
+The default is headed mode, which opens a Chromium window and closes it when verification finishes. For an environment without a display, run:
+
+```bash
+npm run browser:demo -- --headless
+```
+
+`src/browser.ts` launches Chromium with a fresh, isolated context, a 1280x1000 viewport, and device scale factor 1, then navigates to http://127.0.0.1:3000. A context has its own cookies and browser storage; it does not use your personal Chrome profile. Data survives refreshes within the context but is discarded when the context closes. Each demo run starts empty.
+
+The reusable `captureScreenshot(page, filename?)` function returns a PNG Buffer. When a filename is supplied, it also saves the PNG in the project's `screenshots/` directory, creating that directory if needed. Screenshots capture only the viewport. The directory resolves relative to the module for both source and compiled builds and remains excluded from Git.
+
+The demo verifies the page title and visible UI, captures `screenshots/before.png`, enters **Front brake pads need replacement.** using the textarea's accessible label, and clicks **Save Inspection** using its role and name. It checks the visible success message and verifies that the saved section contains exactly **RO-1042** and the expected findings, then captures `screenshots/after.png`. Finally, it refreshes, verifies both the saved section and restored textarea through the UI, and captures `screenshots/after-refresh.png`.
+
+These locator-based interactions provide deterministic verification of the browser setup. Future steps will use screenshots to let the AI choose mouse and keyboard actions. The demo never reads or writes localStorage directly.
+
+Actions and screenshot capture have a 10-second timeout; browser launch and navigation have a 15-second timeout. The demo uses condition-based waits rather than fixed delays. Failures print an error and exit with a non-zero code. If the local server is unavailable, the error explains how to start it. The browser context and browser close in a `finally` block; launch setup failures also clean up any opened browser.
+
+To check TypeScript and run the compiled demo (with terminal 1 still serving the page):
+
+```bash
+npm run typecheck
+npm run build
+node dist/browser-demo.js --headless
+```
+
+Stop the server in terminal 1 with Ctrl+C when finished.
