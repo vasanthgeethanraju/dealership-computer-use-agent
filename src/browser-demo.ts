@@ -1,23 +1,8 @@
 import assert from "node:assert/strict";
-import type { Page } from "playwright";
 import { captureScreenshot, launchBrowser } from "./browser.js";
+import { verifySavedInspection } from "./verification.js";
 
 const EXPECTED_FINDINGS = "Front brake pads need replacement.";
-
-async function verifySavedInspection(page: Page) {
-  const savedSection = page.getByRole("region", { name: "Saved inspection", exact: true });
-  await savedSection.getByText(EXPECTED_FINDINGS, { exact: true }).waitFor({ state: "visible" });
-  assert.deepEqual(
-    await savedSection.getByRole("definition").allTextContents(),
-    ["RO-1042", EXPECTED_FINDINGS],
-    "Saved inspection must contain the repair order ID and exact findings",
-  );
-  assert.equal(
-    await page.getByLabel("Inspection Findings", { exact: true }).inputValue(),
-    EXPECTED_FINDINGS,
-    "The editable findings must match the saved inspection",
-  );
-}
 
 async function main() {
   const headless = process.argv.includes("--headless");
@@ -45,7 +30,7 @@ async function main() {
     const status = page.getByRole("status");
     await status.filter({ hasText: successMessage }).waitFor({ state: "visible" });
     assert.equal(await status.textContent(), successMessage, "Expected the save success message");
-    await verifySavedInspection(page);
+    await verifySavedInspection(page, "RO-1042", EXPECTED_FINDINGS);
     console.log("Verified the success message, saved repair order ID, and exact findings.");
 
     await captureScreenshot(page, "after.png");
@@ -53,7 +38,7 @@ async function main() {
 
     const response = await page.reload({ waitUntil: "load" });
     assert.ok(response?.ok(), "Refreshing the mock dealership page must succeed");
-    await verifySavedInspection(page);
+    await verifySavedInspection(page, "RO-1042", EXPECTED_FINDINGS);
     console.log("Refreshed the page and verified the saved inspection persists through the UI.");
 
     await captureScreenshot(page, "after-refresh.png");

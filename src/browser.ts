@@ -8,7 +8,13 @@ const DEMO_URL = MOCK_ORIGIN;
 const screenshotsDirectory = fileURLToPath(new URL("../screenshots/", import.meta.url));
 
 export async function launchBrowser(options: { headless?: boolean } = {}) {
+  // The API client stays in Node; do not pass its configuration to Chromium.
+  const browserEnvironment: Record<string, string> = {};
+  for (const [name, value] of Object.entries(process.env)) {
+    if (value !== undefined && !name.startsWith("OPENAI_")) browserEnvironment[name] = value;
+  }
   const browser = await chromium.launch({
+    env: browserEnvironment,
     headless: options.headless ?? false,
     timeout: 15_000,
   });

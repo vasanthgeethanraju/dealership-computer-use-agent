@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
-import type { Locator, Page } from "playwright";
+import type { Locator } from "playwright";
 import { launchBrowser } from "./browser.js";
 import { executeAction, executeActions, type ComputerAction } from "./computer-actions.js";
+import { verifySavedInspection } from "./verification.js";
 
 const FINDINGS = "Front brake pads need replacement.";
 const screenshotDirectory = new URL("../screenshots/", import.meta.url);
@@ -18,13 +19,6 @@ async function center(locator: Locator) {
   const box = await locator.boundingBox();
   assert.ok(box, "Demo control must have a visible bounding box");
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-}
-
-async function verifySavedInspection(page: Page) {
-  const section = page.getByRole("region", { name: "Saved inspection", exact: true });
-  await section.getByText(FINDINGS, { exact: true }).waitFor({ state: "visible" });
-  assert.deepEqual(await section.getByRole("definition").allTextContents(), ["RO-1042", FINDINGS]);
-  assert.equal(await page.getByLabel("Inspection Findings", { exact: true }).inputValue(), FINDINGS);
 }
 
 async function main() {
@@ -56,13 +50,13 @@ async function main() {
     const status = page.getByRole("status");
     await status.filter({ hasText: success }).waitFor({ state: "visible" });
     assert.equal(await status.textContent(), success);
-    await verifySavedInspection(page);
+    await verifySavedInspection(page, "RO-1042", FINDINGS);
     console.log("Verified the success message, RO-1042, and exact saved findings.");
     await saveFeedback(feedback, "actions-after.png");
 
     const response = await page.reload({ waitUntil: "load" });
     assert.ok(response?.ok(), "Refresh must succeed");
-    await verifySavedInspection(page);
+    await verifySavedInspection(page, "RO-1042", FINDINGS);
     console.log("Verified inspection persistence through the visible UI after refresh.");
     await saveFeedback(await executeAction(page, { type: "screenshot" }), "actions-after-refresh.png");
     console.log("All simulated action demo checks passed.");

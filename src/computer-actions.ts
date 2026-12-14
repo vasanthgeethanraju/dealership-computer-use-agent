@@ -3,7 +3,7 @@ import { captureScreenshot } from "./browser.js";
 import { assertSafePage } from "./browser-safety.js";
 
 // Native computer_call.actions[] fields, including optional mouse `keys`.
-// The installed OpenAI SDK predates native batches and mouse modifiers.
+// Keep this adapter's runtime-validated subset independent of SDK response objects.
 type Point = { x: number; y: number };
 type MouseModifiers = { keys?: string[] | null };
 export type ComputerAction =
@@ -171,15 +171,23 @@ function validateAction(input: unknown, viewport: Point): ComputerAction {
   }
 }
 
-async function dispatch(page: Page, action: ComputerAction): Promise<void> {
+export interface ActionExecutionOptions {
+  signal?: AbortSignal;
+  check?: () => void;
+  onActionExecuted?: () => void;
+}
+
+async function dispatch(page: Page, action: ComputerAction, guard: () => void): Promise<void> {
   const held: string[] = [];
   try {
     if ("keys" in action && action.type !== "keypress") {
       for (const key of action.keys ?? []) {
         held.push(key);
+        guard();
         await page.keyboard.down(key);
       }
     }
+    guard();
     switch (action.type) {
       case "click":
         await page.mouse.click(action.x, action.y, { button: mouseButton(action.button) });
@@ -195,6 +203,7 @@ async function dispatch(page: Page, action: ComputerAction): Promise<void> {
         break;
       case "scroll":
         await page.mouse.move(action.x, action.y);
+        guard();
         await page.mouse.wheel(action.scroll_x, action.scroll_y);
         break;
       case "move":
@@ -203,8 +212,10 @@ async function dispatch(page: Page, action: ComputerAction): Promise<void> {
       case "drag":
         try {
           await page.mouse.move(action.path[0].x, action.path[0].y);
+          guard();
           await page.mouse.down();
           for (const position of action.path.slice(1)) {
+            guard();
             await page.mouse.move(position.x, position.y);
           }
         } finally {
@@ -223,21 +234,34 @@ async function dispatch(page: Page, action: ComputerAction): Promise<void> {
   }
 }
 
-export async function executeActions(page: Page, input: unknown): Promise<Buffer> {
+export function validateActions(page: Page, input: unknown): ComputerAction[] {
   if (!Array.isArray(input) || input.length > ACTION_LIMITS.batch) {
     throw new Error(`Expected an action array with at most ${ACTION_LIMITS.batch} entries`);
   }
   const viewport = page.viewportSize();
   if (!viewport) throw new Error("A fixed viewport is required");
   // Validate and copy every action before the first browser operation.
-  const actions = Array.from(input, (action) => validateAction(action, { x: viewport.width, y: viewport.height }));
-  assertSafePage(page);
+  return Array.from(input, (action) => validateAction(action, { x: viewport.width, y: viewport.height }));
+}
+
+export async function executeActions(page: Page, input: unknown, options: ActionExecutionOptions = {}): Promise<Buffer> {
+  const actions = validateActions(page, input);
+  const guard = () => {
+    options.signal?.throwIfAborted();
+    options.check?.();
+    assertSafePage(page);
+  };
+  guard();
   for (const action of actions) {
-    assertSafePage(page);
-    await dispatch(page, action);
-    assertSafePage(page);
+    guard();
+    await dispatch(page, action, guard);
+    options.onActionExecuted?.();
+    guard();
   }
-  return captureScreenshot(page);
+  guard();
+  const image = await captureScreenshot(page);
+  guard();
+  return image;
 }
 
 export async function executeAction(page: Page, action: unknown): Promise<Buffer> {

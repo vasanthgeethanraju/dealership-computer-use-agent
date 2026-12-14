@@ -8,6 +8,7 @@
     "demo": "tsx src/server.ts",
     "browser:demo": "tsx src/browser-demo.ts",
     "actions:demo": "tsx src/actions-demo.ts",
+    "agent:demo": "tsx src/agent-demo.ts",
     "test": "node --import tsx --test tests/*.test.ts",
     "build": "tsc",
     "start": "node dist/index.js",
@@ -15,7 +16,7 @@
   },
   "dependencies": {
     "dotenv": "^16.4.7",
-    "openai": "^4.77.0",
+    "openai": "7.74.1",
     "playwright": "^1.49.1"
   },
   "devDependencies": {
