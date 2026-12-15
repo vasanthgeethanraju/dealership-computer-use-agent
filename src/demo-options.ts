@@ -1,4 +1,5 @@
 import { ACTION_LIMITS } from "./computer-actions.js";
+import { parseBrowserArgs, type BrowserLaunchOptions } from "./browser-options.js";
 
 export const REPAIR_ORDER_IDS: readonly string[] = ["RO-1042", "RO-1043", "RO-1044", "RO-1045"];
 export interface InspectionTask { orderId: string; findings: string }
@@ -19,22 +20,9 @@ export function validateInspectionTask(options: Partial<InspectionTask>): Inspec
   return { orderId, findings };
 }
 
-export function parseAgentDemoArgs(args: string[]): InspectionTask & { headless: boolean } {
-  const values: Partial<InspectionTask> = {};
-  let headless = false;
-  const seen = new Set<string>();
-  for (let index = 0; index < args.length; index++) {
-    const flag = args[index];
-    if (!["--order", "--findings", "--headless"].includes(flag)) throw new Error("Unknown argument. Use --order RO-1043, --findings \"Replace cabin air filter.\", and optionally --headless.");
-    if (seen.has(flag)) throw new Error(`Duplicate option: ${flag}`);
-    seen.add(flag);
-    if (flag === "--headless") { headless = true; continue; }
-    const value = args[++index];
-    if (value === undefined || value.startsWith("--")) throw new Error(`Missing value for ${flag}.`);
-    if (flag === "--order") values.orderId = value;
-    else values.findings = value;
-  }
-  return { ...validateInspectionTask(values), headless };
+export function parseAgentDemoArgs(args: string[]): InspectionTask & BrowserLaunchOptions & { headless: boolean } {
+  const { values, browserOptions } = parseBrowserArgs(args, { valueFlags: ["--order", "--findings"] });
+  return { ...validateInspectionTask({ orderId: values.get("--order"), findings: values.get("--findings") }), ...browserOptions };
 }
 
 export function buildInspectionTask(options: InspectionTask): string {

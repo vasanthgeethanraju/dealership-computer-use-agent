@@ -6,17 +6,18 @@ import { runComputerAgent, saveAgentScreenshot, type AgentOptions } from "./agen
 import { captureScreenshot, launchBrowser } from "./browser.js";
 import { verifySavedInspection } from "./verification.js";
 import { buildInspectionTask, parseAgentDemoArgs, validateInspectionTask, type InspectionTask } from "./demo-options.js";
+import { resolveBrowserOptions, type BrowserLaunchOptions } from "./browser-options.js";
 
 type DemoBrowser = { page: Page; close(): Promise<void> };
 
-export async function runAgentDemo(options: AgentOptions & Partial<InspectionTask> & {
-  headless?: boolean;
-  launch?: (options: { headless: boolean }) => Promise<DemoBrowser>;
+export async function runAgentDemo(options: AgentOptions & Partial<InspectionTask> & BrowserLaunchOptions & {
+  launch?: (options: BrowserLaunchOptions) => Promise<DemoBrowser>;
 }) {
   const requested = validateInspectionTask(options);
   const task = buildInspectionTask(requested);
   const log = options.log ?? console.log;
-  const session = await (options.launch ?? launchBrowser)({ headless: options.headless ?? false });
+  const browserOptions = resolveBrowserOptions(options);
+  const session = await (options.launch ?? launchBrowser)(browserOptions);
   try {
     const { page } = session;
     await page.getByRole("heading", { name: "AutoService DMS", exact: true }).waitFor({ state: "visible" });

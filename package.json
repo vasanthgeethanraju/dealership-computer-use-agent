@@ -1,7 +1,8 @@
 {
   "name": "dealership-computer-use-agent",
-  "version": "1.0.0",
-  "description": "Step 1 scaffolding for a dealership computer-use agent learning project.",
+  "version": "0.3.1",
+  "private": true,
+  "description": "Screenshot-driven dealership computer-use agent with independent data-integrity verification and evaluations.",
   "type": "module",
   "scripts": {
     "dev": "tsx src/index.ts",

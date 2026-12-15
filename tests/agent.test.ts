@@ -409,6 +409,22 @@ test("model claiming success cannot pass business verification; demo closes brow
   assert.deepEqual(inputOperations(f.calls), []);
 });
 
+for (const headless of [false, true]) {
+  test(`agent demo forwards viewing options in ${headless ? "headless" : "headed"} mode and still closes after failed verification`, async (t) => {
+    const f = await fixture(t);
+    installReadOnlyUi(f, { editable: "", id: "", findings: "" });
+    let closed = 0;
+    const outcome = await runAgentDemo({ ...f.options, headless, slowMo: 300, holdOpenMs: 3000,
+      launch: async (options) => {
+        assert.deepEqual(options, { headless, slowMo: headless ? 0 : 300, holdOpenMs: headless ? 0 : 3000 });
+        return { page: f.page, close: async () => { closed++; } };
+      },
+    });
+    assert.equal(outcome.success, false);
+    assert.equal(closed, 1);
+  });
+}
+
 test("demo reports success only after exact independent and persistence verification", async (t) => {
   const finding = "Front brake pads need replacement.";
   const f = await fixture(t, [response("resp_one", [call("one", [

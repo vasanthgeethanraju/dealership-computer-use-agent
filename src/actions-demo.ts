@@ -4,6 +4,7 @@ import type { Locator } from "playwright";
 import { launchBrowser } from "./browser.js";
 import { executeAction, executeActions, type ComputerAction } from "./computer-actions.js";
 import { verifySavedInspection } from "./verification.js";
+import { parseBrowserArgs } from "./browser-options.js";
 
 const FINDINGS = "Front brake pads need replacement.";
 const screenshotDirectory = new URL("../screenshots/", import.meta.url);
@@ -22,8 +23,9 @@ async function center(locator: Locator) {
 }
 
 async function main() {
+  const { browserOptions } = parseBrowserArgs(process.argv.slice(2));
   console.log("Step 4: simulated model actions only. No OpenAI calls or autonomous agent.");
-  const session = await launchBrowser({ headless: process.argv.includes("--headless") });
+  const session = await launchBrowser(browserOptions);
   try {
     const { page } = session;
     await page.getByRole("heading", { name: "AutoService DMS", exact: true }).waitFor({ state: "visible" });

@@ -3,11 +3,13 @@ import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type BrowserContext, type Page } from "playwright";
 import { assertSafePage, MOCK_ORIGIN, restrictBrowser } from "./browser-safety.js";
+import { resolveBrowserOptions, type BrowserLaunchOptions } from "./browser-options.js";
 
 const DEMO_URL = MOCK_ORIGIN;
 const screenshotsDirectory = fileURLToPath(new URL("../screenshots/", import.meta.url));
 
-export async function launchBrowser(options: { headless?: boolean } = {}) {
+export async function launchBrowser(options: BrowserLaunchOptions = {}) {
+  const { headless, slowMo, holdOpenMs } = resolveBrowserOptions(options);
   // The API client stays in Node; do not pass its configuration to Chromium.
   const browserEnvironment: Record<string, string> = {};
   for (const [name, value] of Object.entries(process.env)) {
@@ -15,18 +17,47 @@ export async function launchBrowser(options: { headless?: boolean } = {}) {
   }
   const browser = await chromium.launch({
     env: browserEnvironment,
-    headless: options.headless ?? false,
+    headless,
+    slowMo,
     timeout: 15_000,
   });
   let context: BrowserContext | undefined;
+  let page: Page | undefined;
+  let closePromise: Promise<void> | undefined;
 
-  async function close() {
+  async function dispose() {
     try {
       await context?.close();
     } finally {
       await browser.close();
     }
   }
+
+  async function finish() {
+    try {
+      let safe = false;
+      if (page && !page.isClosed()) {
+        try { assertSafePage(page); safe = true; } catch { /* Unsafe sessions close immediately. */ }
+      }
+      if (!headless && holdOpenMs > 0 && safe && page) {
+        const observedPage = page;
+        const started = performance.now();
+        console.log(`Holding headed browser open for ${holdOpenMs} ms before cleanup.`);
+        await new Promise<void>((resolve) => {
+          const done = () => { clearTimeout(timer); observedPage.off("close", done); resolve(); };
+          const timer = setTimeout(done, holdOpenMs);
+          observedPage.once("close", done);
+          if (observedPage.isClosed()) done();
+        });
+        console.log(`Browser observation hold finished after ${Math.round(performance.now() - started)} ms.`);
+      }
+    } finally {
+      await dispose();
+    }
+  }
+
+  // Repeated cleanup calls share one hold and the same disposal promise.
+  const close = () => closePromise ??= finish();
 
   try {
     context = await browser.newContext({
@@ -37,7 +68,7 @@ export async function launchBrowser(options: { headless?: boolean } = {}) {
     });
     context.setDefaultTimeout(10_000);
     context.setDefaultNavigationTimeout(15_000);
-    const page = await context.newPage();
+    page = await context.newPage();
     await restrictBrowser(context, page);
 
     try {
@@ -53,10 +84,11 @@ export async function launchBrowser(options: { headless?: boolean } = {}) {
       );
     }
 
+    if (slowMo > 0) console.log(`Headed Chromium launched with slowMo=${slowMo} ms for visual observation.`);
     return { browser, context, page, close };
   } catch (error) {
     // Also clean up if context creation or initial navigation fails.
-    await close();
+    await dispose();
     throw error;
   }
 }

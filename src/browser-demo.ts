@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { captureScreenshot, launchBrowser } from "./browser.js";
 import { verifySavedInspection } from "./verification.js";
+import { parseBrowserArgs } from "./browser-options.js";
 
 const EXPECTED_FINDINGS = "Front brake pads need replacement.";
 
 async function main() {
-  const headless = process.argv.includes("--headless");
-  const session = await launchBrowser({ headless });
+  const { browserOptions } = parseBrowserArgs(process.argv.slice(2));
+  const { headless } = browserOptions;
+  const session = await launchBrowser(browserOptions);
 
   try {
     const { page } = session;

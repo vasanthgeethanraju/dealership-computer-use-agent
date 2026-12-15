@@ -10,6 +10,7 @@ import { parseEvaluationArgs, runEvaluationCli, runEvaluationSuite, type SuiteOp
 import { renderEvaluationSummary, sanitizeReportText, summarizeEvaluations, writeEvaluationReport, type EvaluationSuiteReport } from "../src/eval-report.js";
 import { collectRecordSnapshot, validateSnapshot, type RecordSnapshot } from "../src/record-snapshot.js";
 import { mockBrowser } from "./mock-browser.js";
+import type { BrowserLaunchOptions } from "../src/browser-options.js";
 
 const clone = (snapshot: RecordSnapshot) => snapshot.map((record) => ({ ...record }));
 const positive = EVAL_SCENARIOS[0];
@@ -186,16 +187,17 @@ async function runnerFixture(t: TestContext) {
   t.after(() => rm(screenshotRoot, { recursive: true, force: true }));
   let launches = 0; let closes = 0; let runs = 0; let verifications = 0;
   const budgets: number[] = [];
+  const launchOptions: BrowserLaunchOptions[] = [];
   const options: SuiteOptions = {
     model: "mock-native-model", executionMode: "mocked", screenshotRoot, log: () => {}, api: { create: async () => { throw new Error("No real API in tests"); } },
     dependencies: {
-      launch: async () => { launches++; const browser = await mockBrowser(); return { page: browser.page, close: async () => { closes++; await browser.page.close(); } }; },
+      launch: async (options) => { launches++; launchOptions.push(options); const browser = await mockBrowser(); return { page: browser.page, close: async () => { closes++; await browser.page.close(); } }; },
       setup: async () => clone(BASELINE_STATE),
       runAgent: async (_page, _task, config) => { runs++; budgets.push(config.limits?.maxRequests ?? -1); return agent(); },
       verify: async (_page, scenario) => { verifications++; return observation(scenario); },
     },
   };
-  return { options, budgets, counts: () => ({ launches, closes, runs, verifications }) };
+  return { options, budgets, launchOptions, counts: () => ({ launches, closes, runs, verifications }) };
 }
 test("V3 suite runs sequential independent sessions and closes every browser", async (t) => {
   const f = await runnerFixture(t);
@@ -204,6 +206,16 @@ test("V3 suite runs sequential independent sessions and closes every browser", a
   assert.deepEqual(f.counts(), { launches: 3, closes: 3, runs: 3, verifications: 3 });
   assert.deepEqual(f.budgets, [12, 12, 12]);
 });
+for (const headless of [false, true]) {
+  test(`evaluation forwards viewing options to every ${headless ? "headless" : "headed"} scenario without changing results or cleanup`, async (t) => {
+    const f = await runnerFixture(t);
+    const report = await runEvaluationSuite({ ...f.options, headless, slowMo: 300, holdOpenMs: 3000 });
+    assert.deepEqual(f.launchOptions, EVAL_SCENARIOS.map(() => ({ headless, slowMo: headless ? 0 : 300, holdOpenMs: headless ? 0 : 3000 })));
+    assert.ok(report.results.every((row) => row.status === "pass"));
+    assert.equal(f.counts().closes, 3);
+    assert.deepEqual(f.budgets, [12, 12, 12]);
+  });
+}
 test("V3 suite budget exhaustion prevents additional agent starts", async (t) => {
   const f = await runnerFixture(t);
   const report = await runEvaluationSuite({ ...f.options, suiteRequestBudget: 3 });
@@ -305,7 +317,7 @@ test("V3 CLI selects scenarios and validates all arguments", () => {
 });
 test("V3 dry-run loads no credentials, creates no API client, launches no suite and writes no results", async () => {
   const logs: string[] = []; let calls = 0;
-  const outcome = await runEvaluationCli(["--dry-run"], {
+  const outcome = await runEvaluationCli(["--dry-run", "--slow-mo", "300", "--hold-open-ms", "3000"], {
     loadConfig: () => { calls++; throw new Error("Must not load"); }, createApi: () => { calls++; throw new Error("Must not create"); },
     runSuite: async () => { calls++; throw new Error("Must not run"); }, writeReport: async () => { calls++; throw new Error("Must not write"); },
     log: (line) => logs.push(line),
@@ -318,6 +330,22 @@ function reportFor(results: EvaluationSuiteReport["results"], ids = results.map(
   return { schemaVersion: 1, executionMode: "mocked", model: "mock-native-model", startedAt: "2026-12-15T18:00:00.000Z", finishedAt: "2026-12-15T18:01:00.000Z",
     timezone: "America/Los_Angeles", requestedScenarioIds: ids, suiteRequestBudget: 36, stopReason: null, reportingDurationMs: null, results };
 }
+test("evaluation CLI forwards visual controls and scenario selection without an API call", async () => {
+  let ran = false;
+  const row = emptyEvaluationResult(negative, "Mock outcome."); row.status = "pass";
+  const outcome = await runEvaluationCli(["--scenario", "EVAL-03", "--slow-mo", "300", "--hold-open-ms", "3000"], {
+    loadConfig: () => ({ apiKey: "not-a-real-key", model: "mock-native-model" }),
+    createApi: () => ({ create: async () => { throw new Error("Must not call API"); } }),
+    runSuite: async (options) => {
+      ran = true;
+      assert.equal(options.headless, false); assert.equal(options.slowMo, 300); assert.equal(options.holdOpenMs, 3000);
+      assert.deepEqual(options.scenarios?.map((scenario) => scenario.id), ["EVAL-03"]);
+      return reportFor([row]);
+    },
+    writeReport: async () => "mock-report-no-files-written", log: () => {},
+  });
+  assert.equal(ran, true); assert.equal(outcome.exitCode, 0);
+});
 test("V3 CLI exits non-zero for failed, unverified, or missing requested results", async () => {
   for (const status of ["pass", "fail", "unverified", "missing"] as const) {
     const row = emptyEvaluationResult(positive, "Mock outcome.");

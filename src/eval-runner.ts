@@ -11,21 +11,21 @@ import { EVAL_SCENARIOS, type EvalScenario } from "./eval-scenarios.js";
 import { assessEvaluation, emptyEvaluationResult, observeEvaluation, type EvaluationResult } from "./evaluation.js";
 import { sanitizeReportText, writeEvaluationReport, type EvaluationSuiteReport } from "./eval-report.js";
 import { prepareEvaluationFixture, validateSnapshot } from "./record-snapshot.js";
+import { parseBrowserArgs, resolveBrowserOptions, type BrowserLaunchOptions } from "./browser-options.js";
 
 export const SUITE_REQUEST_BUDGET = 36;
 type Session = { page: Page; close(): Promise<void> };
 interface EvaluationDependencies {
-  launch(options: { headless: boolean }): Promise<Session>;
+  launch(options: BrowserLaunchOptions): Promise<Session>;
   setup: typeof prepareEvaluationFixture;
   runAgent: typeof runComputerAgent;
   verify: typeof observeEvaluation;
 }
-export interface SuiteOptions {
+export interface SuiteOptions extends BrowserLaunchOptions {
   executionMode: "live" | "mocked";
   model: string;
   api: ComputerApi;
   scenarios?: EvalScenario[];
-  headless?: boolean;
   suiteRequestBudget?: number;
   screenshotRoot?: string;
   log?: (message: string) => void;
@@ -59,7 +59,7 @@ async function runScenario(scenario: EvalScenario, options: SuiteOptions, remain
       assert.ok(!expectedBefore.some((record) => record.repairOrderId === scenario.targetOrderId));
       assert.deepEqual(expectedAfter, expectedBefore);
     }
-    session = await deps.launch({ headless: options.headless ?? false });
+    session = await deps.launch(resolveBrowserOptions(options));
     const root = options.screenshotRoot ?? fileURLToPath(new URL("../screenshots/", import.meta.url));
     await mkdir(root, { recursive: true });
     directory = await mkdtemp(join(root, `eval-${scenario.id}-`));
@@ -148,6 +148,7 @@ async function runScenario(scenario: EvalScenario, options: SuiteOptions, remain
 }
 
 export async function runEvaluationSuite(options: SuiteOptions): Promise<EvaluationSuiteReport> {
+  resolveBrowserOptions(options);
   if (options.dependencies && options.executionMode !== "mocked") throw new Error("Dependency overrides must be labeled mocked, never live.");
   const scenarios = options.scenarios ?? EVAL_SCENARIOS;
   assert.equal(new Set(scenarios.map((scenario) => scenario.id)).size, scenarios.length, "Scenario IDs must be unique");
@@ -177,22 +178,10 @@ export async function runEvaluationSuite(options: SuiteOptions): Promise<Evaluat
 }
 
 export function parseEvaluationArgs(args: string[]) {
-  let scenarioId: string | undefined;
-  let headless = false;
-  let dryRun = false;
-  const seen = new Set<string>();
-  for (let index = 0; index < args.length; index++) {
-    const flag = args[index];
-    if (!["--scenario", "--headless", "--dry-run"].includes(flag) || seen.has(flag)) throw new Error("Use one --scenario EVAL-01/EVAL-02/EVAL-03, optionally --headless and --dry-run; duplicate/unknown arguments are rejected.");
-    seen.add(flag);
-    if (flag === "--headless") headless = true;
-    else if (flag === "--dry-run") dryRun = true;
-    else {
-      scenarioId = args[++index];
-      if (!EVAL_SCENARIOS.some((scenario) => scenario.id === scenarioId)) throw new Error("--scenario requires EVAL-01, EVAL-02, or EVAL-03.");
-    }
-  }
-  return { scenarios: scenarioId ? EVAL_SCENARIOS.filter((scenario) => scenario.id === scenarioId) : EVAL_SCENARIOS, headless, dryRun };
+  const { values, switches, browserOptions } = parseBrowserArgs(args, { valueFlags: ["--scenario"], switchFlags: ["--dry-run"] });
+  const scenarioId = values.get("--scenario");
+  if (scenarioId !== undefined && !EVAL_SCENARIOS.some((scenario) => scenario.id === scenarioId)) throw new Error("--scenario requires EVAL-01, EVAL-02, or EVAL-03.");
+  return { scenarios: scenarioId ? EVAL_SCENARIOS.filter((scenario) => scenario.id === scenarioId) : EVAL_SCENARIOS, ...browserOptions, dryRun: switches.has("--dry-run") };
 }
 
 export async function runEvaluationCli(args: string[], dependencies: {
@@ -210,7 +199,7 @@ export async function runEvaluationCli(args: string[], dependencies: {
   const config = (dependencies.loadConfig ?? loadAgentConfig)();
   const api = (dependencies.createApi ?? createComputerApi)(config);
   const report = await (dependencies.runSuite ?? runEvaluationSuite)({ executionMode: "live", model: config.model, api,
-    scenarios: parsed.scenarios, headless: parsed.headless, log,
+    scenarios: parsed.scenarios, headless: parsed.headless, slowMo: parsed.slowMo, holdOpenMs: parsed.holdOpenMs, log,
   });
   const directory = await (dependencies.writeReport ?? writeEvaluationReport)(report);
   log(`Evaluation reports: ${directory}`);
