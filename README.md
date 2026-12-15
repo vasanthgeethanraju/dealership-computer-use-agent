@@ -1,6 +1,8 @@
 # Dealership Computer-Use Agent
 
-This learning project will eventually use OpenAI's Responses API and Playwright to interact with a mock dealership management system through browser screenshots and computer actions.
+This learning project uses OpenAI's Responses API and Playwright to interact with a mock dealership management system through browser screenshots and computer actions.
+
+V2 adds a searchable list of four fictional repair orders, per-order inspection forms and persistence, and a configurable live-agent task. The V1 live run succeeded with independent saved-record and refresh verification; V2 live runs remain manual. See the V2 commands below before starting a paid run.
 
 ## Step 1: Local setup
 
@@ -30,11 +32,11 @@ Start the demo server:
 npm run demo
 ```
 
-Open http://127.0.0.1:3000 in your browser. AutoService DMS displays a fictional repair order, **RO-1042**, for a **2022 Toyota Camry**. No environment variables or API credentials are needed for the demo.
+Open http://127.0.0.1:3000 in your browser. AutoService DMS starts at the **Repair orders** list. Search by repair order ID or vehicle name, then click an **Open RO-…** button. The original **RO-1042 / 2022 Toyota Camry** remains available alongside three additional fictional orders. No environment variables or API credentials are needed for the webpage.
 
 Enter Inspection Findings and click **Save Inspection**. Empty or whitespace-only findings show a validation error. A successful save displays a success message and the repair order ID and findings in a separate read-only section.
 
-The page stores a JSON record containing `repairOrderId` and `findings` in this browser's localStorage under `autoservice-dms:inspection:RO-1042`. Refreshing restores both the editable findings and saved section. **Reset Demo** removes only that record, clears the form and saved section, and restores the empty state. Storage belongs to this browser and origin; use the same URL when testing persistence.
+The page stores each JSON record (`repairOrderId` and exact `findings`) independently under `autoservice-dms:inspection:<order ID>` in this browser's localStorage. A detail URL such as `http://127.0.0.1:3000/?order=RO-1043` preserves the selected order on refresh. Reopening or refreshing restores its editable findings and saved section. **Reset Demo** clears the four demo inspection records and returns to the list; it preserves unrelated storage. Storage belongs to this browser and origin, so use the same URL when testing persistence. Fresh isolated contexts start with all findings empty.
 
 The built-in Node.js HTTP server binds only to `127.0.0.1:3000`. It serves `/`, `/index.html`, `/styles.css`, and `/app.js` with their content types, returns 404 for unknown paths, and accepts GET and HEAD for known files. It never serves arbitrary filesystem paths. The `public/` directory resolves relative to the server module, so development and compiled builds use the same files without copying them into `dist/`.
 
@@ -49,12 +51,14 @@ node dist/server.js
 
 Manual browser checks:
 
-1. Open the page and confirm the repair order, vehicle, blank textarea, and empty saved section.
-2. Click Save Inspection with empty and whitespace-only findings; confirm an error appears without saving.
-3. Enter fictional findings such as “Front tires show uneven wear.” and save; confirm the success message and read-only record.
-4. Refresh; confirm the findings remain in the textarea and saved section.
-5. Edit and save again; confirm the saved record updates.
-6. Click Reset Demo; confirm the form and saved section clear. Refresh and confirm they remain empty.
+1. Open the page and confirm all four orders, their vehicles, mileages, and statuses.
+2. Search for `ro-1043` and `hOnDa CiViC`; each should show RO-1043. Search for `spaceship` and confirm “No repair orders found”. Clear the search.
+3. Open RO-1042 and confirm the vehicle, blank textarea, and empty saved section in a fresh browser context.
+4. Click Save Inspection with empty and whitespace-only findings; confirm an error appears without saving.
+5. Enter fictional findings such as “Front tires show uneven wear.” and save; confirm the success message and read-only record.
+6. Refresh; confirm the same repair order and findings remain. Edit and save again; confirm the record updates.
+7. Return to the list, open RO-1043, and save different findings. Reopen both orders and confirm their records remain independent.
+8. Click Reset Demo; confirm the list returns. Reopen the orders and refresh a detail view to confirm findings remain empty.
 
 HTTP checks (with either demo server running):
 
@@ -93,7 +97,7 @@ npm run browser:demo -- --headless
 
 The reusable `captureScreenshot(page, filename?)` function returns a PNG Buffer. When a filename is supplied, it also saves the PNG in the project's `screenshots/` directory, creating that directory if needed. Screenshots capture only the viewport. The directory resolves relative to the module for both source and compiled builds and remains excluded from Git.
 
-The demo verifies the page title and visible UI, captures `screenshots/before.png`, enters **Front brake pads need replacement.** using the textarea's accessible label, and clicks **Save Inspection** using its role and name. It checks the visible success message and verifies that the saved section contains exactly **RO-1042** and the expected findings, then captures `screenshots/after.png`. Finally, it refreshes, verifies both the saved section and restored textarea through the UI, and captures `screenshots/after-refresh.png`.
+The demo verifies the title and repair order list, captures `screenshots/before.png`, opens **RO-1042** through an accessible button locator, enters **Front brake pads need replacement.** using the textarea's accessible label, and clicks **Save Inspection** using its role and name. It checks the success message and verifies that the current detail view and saved section contain exactly **RO-1042** and the expected findings, then captures `screenshots/after.png`. Finally, it refreshes the detail view, verifies the saved section and restored textarea, and captures `screenshots/after-refresh.png`.
 
 These locator-based interactions provide deterministic verification of the browser setup. The separate Step 5 agent uses screenshots to let the model choose mouse and keyboard actions. This browser demo never reads or writes localStorage directly.
 
@@ -119,7 +123,7 @@ npm run actions:demo
 npm run actions:demo -- --headless
 ```
 
-The demo prints **simulated model actions** in the native `computer_call.actions[]` shape. These are scripted actions to verify the executor before introducing OpenAI in Step 5; this is not an autonomous AI agent. No API client is created and no API key is needed. The demo measures coordinates using element bounding boxes, then uses only mouse clicks and text insertion to save the fictional findings. Locators are used only to measure controls and verify results. It checks the exact saved ID/findings and persistence after refreshing, then closes the isolated context and browser in `finally`.
+The demo prints **simulated model actions** in the native `computer_call.actions[]` shape. These scripted actions verify the executor independently of OpenAI; this is not an autonomous AI agent. No API client is created and no API key is needed. The demo captures the list, measures the visible **Open RO-1042** button, and opens it through a simulated coordinate click. It then measures the inspection controls and uses mouse clicks and text insertion to save the findings. Locators only measure controls and verify results. It checks the exact saved ID/findings and persistence after refreshing, then closes the isolated context and browser in `finally`.
 
 Screenshot files (excluded from Git):
 
@@ -169,11 +173,11 @@ npm run browser:demo
 npm run actions:demo
 ```
 
-The Node.js built-in test runner uses mocked browser operations to test dispatch/order, screenshot-only behavior, key normalization, validation before execution, failure cleanup, and local browser restrictions. Tests do not need Chromium or the local server. The two demos require the server and installed Chromium; add `-- --headless` when a display is unavailable.
+The Node.js built-in test runner uses mocked operations for action-handler and API unit tests. V2 also includes real headless Chromium UI tests, so `npm test` now requires installed Chromium and permission to launch it and use the loopback interface. UI tests start the local server when port 3000 is free or reuse a running V2 mock server. They stop only a server they started. No automated test makes paid OpenAI calls. The demos also require the server and Chromium; add `-- --headless` when a display is unavailable.
 
 ## Step 5: Native OpenAI computer-use agent
 
-This step uses actual model-generated computer actions through the Responses API with `tools: [{ type: "computer" }]`. It does not expose JavaScript execution or use a predefined click sequence. The implementation has been tested with mocked API responses; a live API run must be started manually after reviewing the changes.
+This step uses actual model-generated computer actions through the Responses API with `tools: [{ type: "computer" }]`. It does not expose JavaScript execution or use a predefined click sequence. V1 succeeded in a real run. The V2 orchestration reuses that working loop; its new UI and task configuration are tested without paid calls. Start V2 live runs manually after reviewing the changes.
 
 For your first live run:
 
@@ -204,9 +208,9 @@ For your first live run:
 
 `dotenv` loads `.env` relative to the project module, including compiled builds. Existing shell environment values take precedence. Missing credentials/model names and the legacy preview model are rejected before the browser launches. Authentication, access, unsupported-model, rate-limit, and insufficient-quota errors produce sanitized explanations. Never paste the actual API key into logs or chat. The API key stays in Node; `OPENAI_*` variables are excluded from Chromium's child-process environment and are never served to the page.
 
-The demo starts with an empty inspection in a fresh context and asks:
+The demo starts at the repair order list in a fresh context. Its default task remains RO-1042 with the original exact finding, now including discovery/navigation:
 
-> For repair order RO-1042, enter the exact inspection finding 'Front brake pads need replacement.' Save the inspection and visually confirm the saved repair order ID and findings. Do not modify anything else.
+> For repair order RO-1042, locate and open the matching repair order from the repair order list. Enter the exact inspection finding "Front brake pads need replacement." Save the inspection and visually confirm the saved repair order ID and findings. Do not modify anything else.
 
 The model receives the task, current screenshot, viewport size, and operating rules. It receives no selectors, element bounding boxes, hard-coded coordinates, or predefined action sequence. Instructions restrict work to the fictional DMS, treat page content as untrusted, forbid invented findings and unrelated changes, and require stopping when the result is visibly confirmed or assistance is needed. The existing browser policy remains active.
 
@@ -241,11 +245,11 @@ Default limits (configurable through the reusable agent's `limits` option):
 
 The SDK and individual requests disable automatic retries. A new batch is refused if its full action count exceeds the remaining budget or no API request remains to return its screenshot. Runtime expiration/cancellation aborts pending API requests and prevents new input operations, including further drag points. Already issued browser operations cannot be undone; key/button cleanup still runs, and an in-flight operation may finish after the deadline. Close the context after an interrupted run before starting another run. Independent demo verification and browser cleanup are outside the agent-loop time budget. Partial batches are never replayed or repaired automatically. Counted executed actions are actions completed before termination; a failed or interrupted action may still have had a partial UI effect.
 
-`src/verification.ts` independently reads the saved ID, exact saved findings, and editable findings through locators. It never fills, saves, resets, or repairs anything. After the model stops, the demo checks the business result, captures the final screen, refreshes the same context, verifies persistence, and captures another screen. A model success claim alone cannot pass. The process exits non-zero unless the model completed without an execution error and both independent checks pass. The browser/context close in `finally`.
+`src/verification.ts` first checks the current detail URL's order ID, then independently reads the saved ID, exact saved findings, and editable findings through locators. It never fills, saves, resets, or repairs anything. After the model stops, the demo verifies the page the model actually left open, captures the final screen, refreshes that same detail view, verifies persistence, and captures another screen. It never navigates to the requested record to repair a wrong outcome. The wrong order fails even if its findings match. A model success claim alone cannot pass. The process exits non-zero unless the model completed without an execution error and both independent checks pass. The browser/context close in `finally`.
 
-Live runs send the fictional task and screenshots to OpenAI and incur API usage charges. Request/action/token limits bound work but are not a dollar spending cap. Conversation history and screenshot inputs also contribute to usage; use the current [API pricing](https://developers.openai.com/api/docs/pricing) and your API project's billing/spending controls. Authentication and quota are verified only during your manual live run; no live request was made during implementation or by `npm test`.
+Live runs send the fictional task and screenshots to OpenAI and incur API usage charges. Request/action/token limits bound work but are not a dollar spending cap. Conversation history and screenshot inputs also contribute to usage; use the current [API pricing](https://developers.openai.com/api/docs/pricing) and your API project's billing/spending controls. No live request was made during V2 implementation or by `npm test`; V2 paid runs remain manual.
 
-Current limitations: one local origin, one page, one repair order, one computer call per response, the existing restricted key/modifier subset, no automatic approval handling, no retry/recovery, and no database. Model availability and live task performance remain unverified until you run the demo. A warning or approval request stops the agent for human review; this version does not resume such runs.
+Current limitations: one local origin, one browser page, four fixed fictional repair orders, one computer call per response, the existing restricted key/modifier subset, no automatic approval handling, no retry/recovery, and no database. V2 live task performance remains unverified until you run it. A warning or approval request stops the agent for human review; this version does not resume such runs. Full cross-record evaluation of live agent runs is deferred to V3.
 
 Development checks remain API-free:
 
@@ -258,3 +262,40 @@ npm run actions:demo -- --headless
 ```
 
 The new agent tests inject mocked responses and browser operations; they cover conversation IDs, screenshot feedback, completion, malformed/unsafe responses, replay prevention, budgets, cancellation, API/action failures, false model success claims, independent verification, and cleanup. They preserve the existing action-handler and safety tests. After building, you can manually run the compiled live demo with `node dist/agent-demo.js --headless` while the server is running.
+
+## V2: Multiple repair orders
+
+The initial list contains these fictional records, each with empty findings in a fresh context:
+
+| Repair order | Vehicle | Mileage | Status |
+| --- | --- | --- | --- |
+| RO-1042 | 2022 Toyota Camry | 38,420 miles | In progress |
+| RO-1043 | 2023 Honda Civic | 21,750 miles | Pending |
+| RO-1044 | 2021 Ford F-150 | 62,100 miles | In progress |
+| RO-1045 | 2024 Hyundai Tucson | 12,300 miles | Pending |
+
+Search matches a repair order ID or any part of its vehicle name, ignoring case and surrounding search whitespace. Each row has an accessible **Open RO-…** button. **Back to repair orders** returns to the list; browser Back/Forward is also supported. The list and ordinary saved detail records fit in the fixed 1280x1000 viewport. Longer findings can require scrolling.
+
+Keep your current `.env` and configured OpenAI model. With `npm run demo` running in terminal 1, manually run one of these commands in terminal 2:
+
+```bash
+# Original default task, starting from the list:
+npm run agent:demo
+
+# Custom repair order and exact findings:
+npm run agent:demo -- --order RO-1043 --findings "Replace cabin air filter."
+
+# Another order, without a visible Chromium window:
+npm run agent:demo -- --order RO-1044 --findings "Inspect front tires for uneven wear." --headless
+
+# Compiled equivalent, after npm run build:
+node dist/agent-demo.js --order RO-1045 --findings "Inspect rear wiper blade." --headless
+```
+
+`--order` accepts one of the four exact IDs above; `--findings` accepts nonempty text up to 10,000 UTF-16 code units. Quote text containing spaces in your shell. Findings preserve their exact text, including leading/trailing spaces and LF line breaks; whitespace-only text, null characters, and carriage returns are rejected. Unknown flags, missing values, and duplicate options fail before configuration loading, browser launch, or API calls. Omitted flags retain the original RO-1042 finding and headed mode.
+
+`src/demo-options.ts` validates arguments and builds the natural-language task. `src/agent-demo.ts` supplies that task to the unchanged reusable `src/agent.ts` loop. Every run starts at the list in a new isolated context. The live model gets only the task and screenshots, and must discover/open the record through native computer actions. The deterministic browser demo may navigate with locators; the simulated-action demo may measure visible element coordinates. The live demo uses locators only for read-only checks, never to navigate or complete the task. Agent/demo scripts never activate Reset Demo.
+
+Inspection data stays independent under per-order localStorage keys. URL selection and saved data are separate: `?order=RO-1043` selects the detail view, while its localStorage entry holds the saved findings. Returning to the list preserves saved inspections, and reopening/refreshing restores them. Unsaved edits are discarded when leaving a detail view. An unknown order query shows the list and an explanatory message. Reset Demo is a manual control that clears all four demo keys and returns to the unfiltered list. Ordinary browsing can retain V1 RO-1042 data because its storage key is preserved; fresh agent contexts start empty and discard their storage when closed.
+
+V2 browser tests exercise listing, search, navigation/history, independent per-order saves, reopening, refresh persistence, exact text, empty-input validation, wrong-order/wrong-findings rejection, and the manual reset. CLI and mocked agent tests cover argument validation and dynamic task/verification wiring. UI tests save `screenshots/v2-orders.png`, `v2-search.png`, and `v2-detail.png` for inspection; all screenshots remain ignored by Git. No dependencies, database, automatic recovery, or V3 evaluation infrastructure are added.

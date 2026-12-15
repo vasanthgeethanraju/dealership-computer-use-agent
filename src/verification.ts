@@ -9,6 +9,10 @@ export async function verifySavedInspection(
   timeout = 10_000,
 ): Promise<void> {
   assertSafePage(page);
+  assert.equal(
+    new URL(page.url()).searchParams.get("order"), expectedRepairOrderId,
+    "Current detail view must be the requested repair order",
+  );
   const section = page.getByRole("region", { name: "Saved inspection", exact: true });
   await section.getByText(expectedFindings, { exact: true }).waitFor({ state: "visible", timeout });
   assert.deepEqual(

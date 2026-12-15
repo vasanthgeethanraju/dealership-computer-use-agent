@@ -16,36 +16,67 @@
     </header>
 
     <main class="container">
-      <section class="card" aria-labelledby="inspection-heading">
-        <h2 id="inspection-heading">Vehicle inspection</h2>
-        <dl class="vehicle-details">
-          <div><dt>Repair Order ID</dt><dd>RO-1042</dd></div>
-          <div><dt>Vehicle</dt><dd>2022 Toyota Camry</dd></div>
-        </dl>
-
-        <form id="inspection-form" novalidate>
-          <label for="inspection-findings">Inspection Findings</label>
-          <p id="findings-help" class="hint">Enter the findings for this repair order. All data stays in this browser.</p>
-          <textarea id="inspection-findings" name="findings" rows="7" required aria-describedby="findings-help findings-error"></textarea>
-          <p id="findings-error" class="error" role="alert" hidden></p>
-          <div class="actions">
-            <button type="submit">Save Inspection</button>
-            <button id="reset-demo" class="secondary" type="button">Reset Demo</button>
-          </div>
-        </form>
-        <p id="status-message" class="status" role="status" aria-live="polite"></p>
+      <section id="order-list-view" class="card" aria-labelledby="orders-heading">
+        <h2 id="orders-heading" tabindex="-1">Repair orders</h2>
+        <label for="order-search">Search repair orders</label>
+        <p id="search-help" class="hint">Search by repair order ID or vehicle name.</p>
+        <input id="order-search" type="search" aria-describedby="search-help" placeholder="For example, RO-1043 or Honda Civic" />
+        <div class="table-scroll">
+          <table>
+            <caption>Fictional repair orders</caption>
+            <thead>
+              <tr>
+                <th scope="col">Repair Order ID</th>
+                <th scope="col">Vehicle</th>
+                <th scope="col">Mileage</th>
+                <th scope="col">Status</th>
+                <th scope="col">Action</th>
+              </tr>
+            </thead>
+            <tbody id="order-rows"></tbody>
+          </table>
+        </div>
+        <p id="no-orders" class="hint" role="status" hidden>No repair orders found</p>
       </section>
 
-      <section class="card" aria-labelledby="saved-heading">
-        <h2 id="saved-heading">Saved inspection</h2>
-        <p id="empty-state" class="hint">No inspection saved yet.</p>
-        <dl id="saved-inspection" hidden>
-          <dt>Repair Order ID</dt>
-          <dd id="saved-order-id"></dd>
-          <dt>Inspection Findings</dt>
-          <dd id="saved-findings"></dd>
-        </dl>
-      </section>
+      <div id="order-detail-view" hidden>
+        <button id="back-to-orders" class="secondary back-button" type="button">Back to repair orders</button>
+        <section class="card" aria-labelledby="inspection-heading">
+          <h2 id="inspection-heading" tabindex="-1">Vehicle inspection</h2>
+          <dl class="vehicle-details">
+            <div><dt>Repair Order ID</dt><dd id="detail-order-id"></dd></div>
+            <div><dt>Vehicle</dt><dd id="detail-vehicle"></dd></div>
+            <div><dt>Mileage</dt><dd id="detail-mileage"></dd></div>
+            <div><dt>Status</dt><dd id="detail-status"></dd></div>
+          </dl>
+
+          <form id="inspection-form" novalidate>
+            <label for="inspection-findings">Inspection Findings</label>
+            <p id="findings-help" class="hint">Enter the findings for this repair order. All data stays in this browser.</p>
+            <textarea id="inspection-findings" name="findings" rows="5" required aria-describedby="findings-help findings-error"></textarea>
+            <p id="findings-error" class="error" role="alert" hidden></p>
+            <div class="actions">
+              <button type="submit">Save Inspection</button>
+            </div>
+          </form>
+          <p id="status-message" class="status" role="status" aria-live="polite"></p>
+        </section>
+
+        <section class="card" aria-labelledby="saved-heading">
+          <h2 id="saved-heading">Saved inspection</h2>
+          <p id="empty-state" class="hint">No inspection saved yet.</p>
+          <dl id="saved-inspection" hidden>
+            <dt>Repair Order ID</dt>
+            <dd id="saved-order-id"></dd>
+            <dt>Inspection Findings</dt>
+            <dd id="saved-findings"></dd>
+          </dl>
+        </section>
+      </div>
+      <div class="demo-controls">
+        <button id="reset-demo" class="secondary" type="button">Reset Demo</button>
+        <p id="demo-message" class="status" role="status"></p>
+      </div>
     </main>
   </body>
 </html>

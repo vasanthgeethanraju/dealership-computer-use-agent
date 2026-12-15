@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { pathToFileURL } from "node:url";
 
 // Both src/server.ts and dist/server.js are one directory below public/.
 const publicDirectory = new URL("../public/", import.meta.url);
@@ -10,7 +11,7 @@ const routes = new Map([
   ["/app.js", { file: "app.js", contentType: "text/javascript; charset=utf-8" }],
 ]);
 
-const server = createServer(async (request, response) => {
+async function servePublicFile(request: IncomingMessage, response: ServerResponse) {
   const route = routes.get((request.url ?? "").split("?")[0]);
 
   if (!route) {
@@ -39,8 +40,14 @@ const server = createServer(async (request, response) => {
     response.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
     response.end("Unable to load public file\n");
   }
-});
+}
 
-server.listen(3000, "127.0.0.1", () => {
-  console.log("AutoService DMS is running at http://127.0.0.1:3000");
-});
+export function createDemoServer() {
+  return createServer(servePublicFile);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  createDemoServer().listen(3000, "127.0.0.1", () => {
+    console.log("AutoService DMS is running at http://127.0.0.1:3000");
+  });
+}

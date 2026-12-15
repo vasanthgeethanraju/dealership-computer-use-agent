@@ -13,13 +13,15 @@ async function main() {
     console.log(`Chromium launched in ${headless ? "headless" : "headed"} mode with a fresh context (1280x1000, scale 1).`);
     await page.getByRole("heading", { name: "AutoService DMS", exact: true }).waitFor({ state: "visible" });
     assert.equal(await page.title(), "AutoService DMS", "Expected the mock dealership page");
+    await page.getByRole("heading", { name: "Repair orders", exact: true }).waitFor({ state: "visible" });
+    await captureScreenshot(page, "before.png");
+    console.log("Captured screenshots/before.png at the repair order list.");
+    await page.getByRole("button", { name: "Open RO-1042", exact: true }).click();
+    console.log("Opened RO-1042 using deterministic locator navigation.");
     const findings = page.getByLabel("Inspection Findings", { exact: true });
     assert.equal(await findings.inputValue(), "", "A fresh context should have no findings");
     await page.getByText("No inspection saved yet.", { exact: true }).waitFor({ state: "visible" });
     console.log("Mock dealership page loaded successfully with an empty inspection.");
-
-    await captureScreenshot(page, "before.png");
-    console.log("Captured screenshots/before.png.");
 
     await findings.fill(EXPECTED_FINDINGS);
     console.log("Entered inspection findings using the accessible label.");

@@ -358,10 +358,12 @@ test("configuration checks credentials and model without exposing credentials", 
   assert.match(describeApiError({ status: 403 }), /permissions/);
 });
 
-function installReadOnlyUi(f: Awaited<ReturnType<typeof fixture>>, state: { editable: string; id: string; findings: string }) {
+function installReadOnlyUi(f: Awaited<ReturnType<typeof fixture>>, state: { editable: string; id: string; findings: string }, listReady = true) {
   const visible = { waitFor: async () => {} };
   Object.assign(f.rawPage, {
-    getByRole: (role: string) => role === "heading" ? visible : {
+    getByRole: (role: string, options?: { name: string }) => role === "heading" ? {
+      waitFor: async () => { if (options?.name === "Repair orders") assert.ok(listReady, "Initial repair order list must be ready"); },
+    } : {
       getByText: (expected: string) => ({ waitFor: async () => { assert.equal(state.findings, expected); } }),
       getByRole: () => ({ allTextContents: async () => [state.id, state.findings] }),
     },
@@ -375,6 +377,7 @@ test("shared verification checks parameterized ID, exact findings, and editable 
   const f = await fixture(t);
   const state = { editable: "Exact finding.", id: "RO-9999", findings: "Exact finding." };
   installReadOnlyUi(f, state);
+  f.setUrl("http://127.0.0.1:3000/?order=RO-9999");
   await verifySavedInspection(f.page, state.id, state.findings);
   await assert.rejects(verifySavedInspection(f.page, "RO-wrong", state.findings));
   state.editable = "different";
@@ -397,9 +400,12 @@ test("model claiming success cannot pass business verification; demo closes brow
 
 test("demo reports success only after exact independent and persistence verification", async (t) => {
   const finding = "Front brake pads need replacement.";
-  const f = await fixture(t, [response("resp_one", [call("one", [{ type: "type", text: finding }])]), response("resp_two")]);
+  const f = await fixture(t, [response("resp_one", [call("one", [
+    { type: "click", x: 1, y: 2, button: "left" }, { type: "type", text: finding },
+  ])]), response("resp_two")]);
   const state = { editable: "", id: "", findings: "" };
   installReadOnlyUi(f, state);
+  f.rawPage.mouse.click = async () => { f.setUrl("http://127.0.0.1:3000/?order=RO-1042"); };
   f.rawPage.keyboard.insertText = async (text: unknown) => {
     assert.equal(text, finding);
     state.editable = finding; state.id = "RO-1042"; state.findings = finding;
@@ -415,11 +421,49 @@ test("demo reports success only after exact independent and persistence verifica
 
 test("demo closes browser on setup failure before making any API request", async (t) => {
   const f = await fixture(t);
-  installReadOnlyUi(f, { editable: "unexpected initial findings", id: "", findings: "" });
+  installReadOnlyUi(f, { editable: "", id: "", findings: "" }, false);
   let closed = 0;
   await assert.rejects(runAgentDemo({ ...f.options, launch: async () => ({ page: f.page, close: async () => { closed++; } }) }));
   assert.equal(closed, 1);
   assert.equal(f.requests.length, 0);
+});
+
+test("V2 live-demo harness sends and verifies a custom repair order and exact findings", async (t) => {
+  const finding = "Replace cabin air filter.";
+  const f = await fixture(t, [response("resp_one", [call("one", [
+    { type: "click", x: 1, y: 2, button: "left" }, { type: "type", text: finding },
+  ])]), response("resp_two")]);
+  const state = { editable: "", id: "", findings: "" };
+  installReadOnlyUi(f, state);
+  f.rawPage.mouse.click = async () => { f.setUrl("http://127.0.0.1:3000/?order=RO-1043"); };
+  f.rawPage.keyboard.insertText = async () => { state.editable = finding; state.id = "RO-1043"; state.findings = finding; };
+  const outcome = await runAgentDemo({ ...f.options, orderId: "RO-1043", findings: finding,
+    launch: async () => ({ page: f.page, close: async () => {} }),
+  });
+  assert.equal(outcome.success, true);
+  assert.match(JSON.stringify(f.requests[0].input), /For repair order RO-1043/);
+  assert.match(JSON.stringify(f.requests[0].input), /Replace cabin air filter/);
+  assert.equal(JSON.stringify(f.requests[0].input).includes("Front brake pads"), false);
+});
+
+test("V2 live-demo harness fails a wrong-order outcome without navigating to repair it", async (t) => {
+  const finding = "Replace cabin air filter.";
+  const f = await fixture(t, [response("resp_one", [call("one", [
+    { type: "click", x: 1, y: 2, button: "left" }, { type: "type", text: finding },
+  ])]), response("resp_two")]);
+  const state = { editable: "", id: "", findings: "" };
+  installReadOnlyUi(f, state);
+  f.rawPage.mouse.click = async () => { f.calls.push(["click wrong order"]); f.setUrl("http://127.0.0.1:3000/?order=RO-1042"); };
+  f.rawPage.keyboard.insertText = async () => { state.editable = finding; state.id = "RO-1042"; state.findings = finding; };
+  const outcome = await runAgentDemo({ ...f.options, orderId: "RO-1043", findings: finding,
+    launch: async () => ({ page: f.page, close: async () => {} }),
+  });
+  assert.equal(outcome.result.terminationReason, "model_completed");
+  assert.equal(outcome.success, false);
+  assert.equal(outcome.verified, false);
+  assert.equal(outcome.persistenceVerified, false);
+  assert.equal(new URL(f.page.url()).searchParams.get("order"), "RO-1042");
+  assert.deepEqual(inputOperations(f.calls), [["click wrong order"]]);
 });
 
 test("demo closes browser and reports failure after an API error", async (t) => {

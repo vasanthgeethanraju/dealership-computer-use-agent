@@ -5,31 +5,32 @@ import { createComputerApi, loadAgentConfig } from "./agent-config.js";
 import { runComputerAgent, saveAgentScreenshot, type AgentOptions } from "./agent.js";
 import { captureScreenshot, launchBrowser } from "./browser.js";
 import { verifySavedInspection } from "./verification.js";
+import { buildInspectionTask, parseAgentDemoArgs, validateInspectionTask, type InspectionTask } from "./demo-options.js";
 
-const FINDINGS = "Front brake pads need replacement.";
-const TASK = "For repair order RO-1042, enter the exact inspection finding 'Front brake pads need replacement.' Save the inspection and visually confirm the saved repair order ID and findings. Do not modify anything else.";
 type DemoBrowser = { page: Page; close(): Promise<void> };
 
-export async function runAgentDemo(options: AgentOptions & {
+export async function runAgentDemo(options: AgentOptions & Partial<InspectionTask> & {
   headless?: boolean;
   launch?: (options: { headless: boolean }) => Promise<DemoBrowser>;
 }) {
+  const requested = validateInspectionTask(options);
+  const task = buildInspectionTask(requested);
   const log = options.log ?? console.log;
   const session = await (options.launch ?? launchBrowser)({ headless: options.headless ?? false });
   try {
     const { page } = session;
     await page.getByRole("heading", { name: "AutoService DMS", exact: true }).waitFor({ state: "visible" });
-    assert.equal(await page.getByLabel("Inspection Findings", { exact: true }).inputValue(), "", "Initial inspection must be empty");
-    await page.getByText("No inspection saved yet.", { exact: true }).waitFor({ state: "visible" });
-    log("Fresh mock application loaded; inspection is empty.");
+    await page.getByRole("heading", { name: "Repair orders", exact: true }).waitFor({ state: "visible" });
+    assert.equal(new URL(page.url()).searchParams.get("order"), null, "Agent must start at the repair order list");
+    log(`Fresh isolated mock application loaded at the repair order list. Requested order: ${requested.orderId}.`);
 
     // The agent captures/saves the initial screen before its first API request.
-    const result = await runComputerAgent(page, TASK, options);
+    const result = await runComputerAgent(page, task, options);
     log(`Model completion: ${result.terminationReason === "model_completed" ? "stopped with a final message (unverified)" : "not completed"}. Execution termination: ${result.terminationReason}.`);
     let verified = false;
     let persistenceVerified = false;
     try {
-      await verifySavedInspection(page, "RO-1042", FINDINGS, 3_000);
+      await verifySavedInspection(page, requested.orderId, requested.findings, 3_000);
       verified = true;
       log("Independent business verification: passed (exact saved ID, findings, and editable field).");
     } catch {
@@ -41,7 +42,7 @@ export async function runAgentDemo(options: AgentOptions & {
     const response = await page.reload({ waitUntil: "load" });
     assert.ok(response?.ok(), "Refresh must succeed");
     try {
-      await verifySavedInspection(page, "RO-1042", FINDINGS, 3_000);
+      await verifySavedInspection(page, requested.orderId, requested.findings, 3_000);
       persistenceVerified = true;
       log("Independent persistence verification: passed after refresh.");
     } catch {
@@ -61,11 +62,12 @@ export async function runAgentDemo(options: AgentOptions & {
 }
 
 async function main() {
-  // Load and validate configuration before creating an API client or browser.
+  // Validate CLI arguments and configuration before creating a client or browser.
+  const args = parseAgentDemoArgs(process.argv.slice(2));
   const config = loadAgentConfig();
   const outcome = await runAgentDemo({
     model: config.model, api: createComputerApi(config),
-    headless: process.argv.includes("--headless"),
+    ...args,
   });
   if (!outcome.success) process.exitCode = 1;
 }

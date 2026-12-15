@@ -27,9 +27,15 @@ async function main() {
   try {
     const { page } = session;
     await page.getByRole("heading", { name: "AutoService DMS", exact: true }).waitFor({ state: "visible" });
-    assert.equal(await page.getByLabel("Inspection Findings", { exact: true }).inputValue(), "");
+    await page.getByRole("heading", { name: "Repair orders", exact: true }).waitFor({ state: "visible" });
     console.log("Launched a fresh browser context and loaded the mock application.");
     await saveFeedback(await executeAction(page, { type: "screenshot" }), "actions-before.png");
+
+    const openOrder = { type: "click", ...await center(page.getByRole("button", { name: "Open RO-1042", exact: true })), button: "left" } satisfies ComputerAction;
+    console.log("Executing simulated model navigation action:", JSON.stringify(openOrder));
+    await executeAction(page, openOrder);
+    console.log("Opened RO-1042 using a simulated coordinate click.");
+    assert.equal(await page.getByLabel("Inspection Findings", { exact: true }).inputValue(), "");
 
     // Locators only measure demo coordinates and verify outcomes, never act on the UI.
     const textarea = await center(page.getByLabel("Inspection Findings", { exact: true }));
