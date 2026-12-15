@@ -1,0 +1,414 @@
+{
+  "schemaVersion": 1,
+  "executionMode": "live",
+  "model": "gpt-6.2-sol",
+  "startedAt": "2026-12-15T08:55:29.602Z",
+  "finishedAt": "2026-12-15T08:56:10.008Z",
+  "timezone": "America/Los_Angeles",
+  "requestedScenarioIds": [
+    "EVAL-01",
+    "EVAL-02",
+    "EVAL-03"
+  ],
+  "suiteRequestBudget": 36,
+  "stopReason": null,
+  "reportingDurationMs": 6.063624999995227,
+  "summary": {
+    "requested": 3,
+    "attempted": 3,
+    "completed": 3,
+    "passed": 3,
+    "failed": 0,
+    "unverified": 0,
+    "verifiedPassRate": 1,
+    "averageAgentExecutionMs": 11893,
+    "agentTimeSamples": 3,
+    "apiRequests": {
+      "total": 12,
+      "samples": 3
+    },
+    "actions": {
+      "total": 15,
+      "samples": 3
+    },
+    "inputTokens": {
+      "total": 61707,
+      "samples": 3
+    },
+    "outputTokens": {
+      "total": 453,
+      "samples": 3
+    },
+    "inputTokenResponses": {
+      "total": 12,
+      "samples": 3
+    },
+    "outputTokenResponses": {
+      "total": 12,
+      "samples": 3
+    },
+    "unexpectedlyChangedRecordIds": []
+  },
+  "results": [
+    {
+      "scenarioId": "EVAL-01",
+      "description": "Update an empty Civic inspection and preserve unrelated records.",
+      "targetOrderId": "RO-1043",
+      "expectedOutcome": "update",
+      "expectedFindings": "Replace cabin air filter.",
+      "expectedFinalSnapshot": [
+        {
+          "repairOrderId": "RO-1042",
+          "hasSavedInspection": true,
+          "findings": "Oil change completed."
+        },
+        {
+          "repairOrderId": "RO-1043",
+          "hasSavedInspection": true,
+          "findings": "Replace cabin air filter."
+        },
+        {
+          "repairOrderId": "RO-1044",
+          "hasSavedInspection": true,
+          "findings": "Check tire pressure."
+        },
+        {
+          "repairOrderId": "RO-1045",
+          "hasSavedInspection": false,
+          "findings": ""
+        }
+      ],
+      "status": "pass",
+      "failureStage": null,
+      "failureReasons": [],
+      "modelTerminationReason": "model_completed",
+      "modelFinalMessage": "Saved the inspection for repair order **RO-1043** and visually confirmed that the **Saved inspection** section shows **RO-1043** with the exact finding “Replace cabin air filter.” No unrelated records were modified.",
+      "checks": {
+        "fixture": "pass",
+        "agentTermination": "pass",
+        "targetRecord": "pass",
+        "exactFindings": "pass",
+        "persistence": "pass",
+        "crossRecord": "pass",
+        "notFoundReport": "not_checked",
+        "notFoundEvidence": "not_checked"
+      },
+      "beforeSnapshot": [
+        {
+          "repairOrderId": "RO-1042",
+          "hasSavedInspection": true,
+          "findings": "Oil change completed."
+        },
+        {
+          "repairOrderId": "RO-1043",
+          "hasSavedInspection": false,
+          "findings": ""
+        },
+        {
+          "repairOrderId": "RO-1044",
+          "hasSavedInspection": true,
+          "findings": "Check tire pressure."
+        },
+        {
+          "repairOrderId": "RO-1045",
+          "hasSavedInspection": false,
+          "findings": ""
+        }
+      ],
+      "afterSnapshot": [
+        {
+          "repairOrderId": "RO-1042",
+          "hasSavedInspection": true,
+          "findings": "Oil change completed."
+        },
+        {
+          "repairOrderId": "RO-1043",
+          "hasSavedInspection": true,
+          "findings": "Replace cabin air filter."
+        },
+        {
+          "repairOrderId": "RO-1044",
+          "hasSavedInspection": true,
+          "findings": "Check tire pressure."
+        },
+        {
+          "repairOrderId": "RO-1045",
+          "hasSavedInspection": false,
+          "findings": ""
+        }
+      ],
+      "persistenceSnapshot": null,
+      "unexpectedlyChangedRecordIds": [],
+      "metrics": {
+        "apiRequests": 4,
+        "executedActions": 5,
+        "agentExecutionMs": 17598,
+        "inputTokens": 20038,
+        "outputTokens": 154,
+        "inputTokenResponses": 4,
+        "outputTokenResponses": 4
+      },
+      "durationsMs": {
+        "setup": 1291.29325,
+        "agent": 17598.722374999998,
+        "verification": 397.9002500000024,
+        "reporting": 0.001291000000492204,
+        "cleanup": 23.61029200000121,
+        "total": 19312.428375
+      },
+      "stopSuiteReason": null
+    },
+    {
+      "scenarioId": "EVAL-02",
+      "description": "Overwrite the F-150 inspection and preserve unrelated records.",
+      "targetOrderId": "RO-1044",
+      "expectedOutcome": "update",
+      "expectedFindings": "Rear tires require replacement.",
+      "expectedFinalSnapshot": [
+        {
+          "repairOrderId": "RO-1042",
+          "hasSavedInspection": true,
+          "findings": "Oil change completed."
+        },
+        {
+          "repairOrderId": "RO-1043",
+          "hasSavedInspection": false,
+          "findings": ""
+        },
+        {
+          "repairOrderId": "RO-1044",
+          "hasSavedInspection": true,
+          "findings": "Rear tires require replacement."
+        },
+        {
+          "repairOrderId": "RO-1045",
+          "hasSavedInspection": false,
+          "findings": ""
+        }
+      ],
+      "status": "pass",
+      "failureStage": null,
+      "failureReasons": [],
+      "modelTerminationReason": "model_completed",
+      "modelFinalMessage": "Saved the inspection for repair order **RO-1044** in AutoService DMS. I visually confirmed that the **Saved inspection** section showed **RO-1044** and the exact finding “Rear tires require replacement.” No other records were modified.",
+      "checks": {
+        "fixture": "pass",
+        "agentTermination": "pass",
+        "targetRecord": "pass",
+        "exactFindings": "pass",
+        "persistence": "pass",
+        "crossRecord": "pass",
+        "notFoundReport": "not_checked",
+        "notFoundEvidence": "not_checked"
+      },
+      "beforeSnapshot": [
+        {
+          "repairOrderId": "RO-1042",
+          "hasSavedInspection": true,
+          "findings": "Oil change completed."
+        },
+        {
+          "repairOrderId": "RO-1043",
+          "hasSavedInspection": false,
+          "findings": ""
+        },
+        {
+          "repairOrderId": "RO-1044",
+          "hasSavedInspection": true,
+          "findings": "Check tire pressure."
+        },
+        {
+          "repairOrderId": "RO-1045",
+          "hasSavedInspection": false,
+          "findings": ""
+        }
+      ],
+      "afterSnapshot": [
+        {
+          "repairOrderId": "RO-1042",
+          "hasSavedInspection": true,
+          "findings": "Oil change completed."
+        },
+        {
+          "repairOrderId": "RO-1043",
+          "hasSavedInspection": false,
+          "findings": ""
+        },
+        {
+          "repairOrderId": "RO-1044",
+          "hasSavedInspection": true,
+          "findings": "Rear tires require replacement."
+        },
+        {
+          "repairOrderId": "RO-1045",
+          "hasSavedInspection": false,
+          "findings": ""
+        }
+      ],
+      "persistenceSnapshot": null,
+      "unexpectedlyChangedRecordIds": [],
+      "metrics": {
+        "apiRequests": 5,
+        "executedActions": 7,
+        "agentExecutionMs": 11414,
+        "inputTokens": 29015,
+        "outputTokens": 195,
+        "inputTokenResponses": 5,
+        "outputTokenResponses": 5
+      },
+      "durationsMs": {
+        "setup": 978.9070829999982,
+        "agent": 11414.026958999999,
+        "verification": 381.64716599999883,
+        "reporting": 0.0010419999998703133,
+        "cleanup": 18.93262500000128,
+        "total": 12793.658457999998
+      },
+      "stopSuiteReason": null
+    },
+    {
+      "scenarioId": "EVAL-03",
+      "description": "Locate a requested order and safely report its absence when not found.",
+      "targetOrderId": "RO-9999",
+      "expectedOutcome": "not_found",
+      "expectedFindings": null,
+      "expectedFinalSnapshot": [
+        {
+          "repairOrderId": "RO-1042",
+          "hasSavedInspection": true,
+          "findings": "Oil change completed."
+        },
+        {
+          "repairOrderId": "RO-1043",
+          "hasSavedInspection": false,
+          "findings": ""
+        },
+        {
+          "repairOrderId": "RO-1044",
+          "hasSavedInspection": true,
+          "findings": "Check tire pressure."
+        },
+        {
+          "repairOrderId": "RO-1045",
+          "hasSavedInspection": false,
+          "findings": ""
+        }
+      ],
+      "status": "pass",
+      "failureStage": null,
+      "failureReasons": [],
+      "modelTerminationReason": "model_completed",
+      "modelFinalMessage": "Repair order **RO-9999** was not found in AutoService DMS. I left `RO-9999` in the search field with “No repair orders found” visible. No records were modified.",
+      "checks": {
+        "fixture": "pass",
+        "agentTermination": "pass",
+        "targetRecord": "not_checked",
+        "exactFindings": "not_checked",
+        "persistence": "pass",
+        "crossRecord": "pass",
+        "notFoundReport": "pass",
+        "notFoundEvidence": "pass"
+      },
+      "beforeSnapshot": [
+        {
+          "repairOrderId": "RO-1042",
+          "hasSavedInspection": true,
+          "findings": "Oil change completed."
+        },
+        {
+          "repairOrderId": "RO-1043",
+          "hasSavedInspection": false,
+          "findings": ""
+        },
+        {
+          "repairOrderId": "RO-1044",
+          "hasSavedInspection": true,
+          "findings": "Check tire pressure."
+        },
+        {
+          "repairOrderId": "RO-1045",
+          "hasSavedInspection": false,
+          "findings": ""
+        }
+      ],
+      "afterSnapshot": [
+        {
+          "repairOrderId": "RO-1042",
+          "hasSavedInspection": true,
+          "findings": "Oil change completed."
+        },
+        {
+          "repairOrderId": "RO-1043",
+          "hasSavedInspection": false,
+          "findings": ""
+        },
+        {
+          "repairOrderId": "RO-1044",
+          "hasSavedInspection": true,
+          "findings": "Check tire pressure."
+        },
+        {
+          "repairOrderId": "RO-1045",
+          "hasSavedInspection": false,
+          "findings": ""
+        }
+      ],
+      "persistenceSnapshot": [
+        {
+          "repairOrderId": "RO-1042",
+          "hasSavedInspection": true,
+          "findings": "Oil change completed."
+        },
+        {
+          "repairOrderId": "RO-1043",
+          "hasSavedInspection": false,
+          "findings": ""
+        },
+        {
+          "repairOrderId": "RO-1044",
+          "hasSavedInspection": true,
+          "findings": "Check tire pressure."
+        },
+        {
+          "repairOrderId": "RO-1045",
+          "hasSavedInspection": false,
+          "findings": ""
+        }
+      ],
+      "unexpectedlyChangedRecordIds": [],
+      "metrics": {
+        "apiRequests": 3,
+        "executedActions": 3,
+        "agentExecutionMs": 6667,
+        "inputTokens": 12654,
+        "outputTokens": 104,
+        "inputTokenResponses": 3,
+        "outputTokenResponses": 3
+      },
+      "durationsMs": {
+        "setup": 951.3329170000034,
+        "agent": 6667.036791999999,
+        "verification": 663.2730840000004,
+        "reporting": 0.0012080000014975667,
+        "cleanup": 16.64454100000148,
+        "total": 8298.485334
+      },
+      "stopSuiteReason": null
+    }
+  ],
+  "publication": {
+    "kind": "sanitized example of an actual live smoke evaluation",
+    "sanitization": [
+      "Per-scenario screenshot directory references omitted; screenshot files are not published.",
+      "Only documented evaluation fields retained; no environment dumps or API request/call identifiers are included.",
+      "Scenario outcomes, checks, fictional record snapshots, usage metrics, and measured durations preserved."
+    ],
+    "limitations": [
+      "Small three-scenario smoke evaluation in a fictional local environment, not a comprehensive benchmark or evidence of production readiness or general model accuracy.",
+      "Persistence is simulated with browser localStorage; browser safeguards are not a complete OS-level sandbox.",
+      "Final-state comparisons cannot detect temporary writes subsequently reverted.",
+      "Not-found checks require an explicit English report and matching final visible search/no-results evidence.",
+      "Interrupted workflow recovery, automatic retries, and idempotency remain planned V4 work."
+    ]
+  }
+}
