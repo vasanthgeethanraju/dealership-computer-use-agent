@@ -9,6 +9,7 @@
     "browser:demo": "tsx src/browser-demo.ts",
     "actions:demo": "tsx src/actions-demo.ts",
     "agent:demo": "tsx src/agent-demo.ts",
+    "eval": "tsx src/eval-runner.ts",
     "test": "node --import tsx --test tests/*.test.ts",
     "build": "tsc",
     "start": "node dist/index.js",

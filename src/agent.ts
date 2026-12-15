@@ -6,7 +6,7 @@ import type { Page } from "playwright";
 import { captureScreenshot } from "./browser.js";
 import { assertSafePage } from "./browser-safety.js";
 import { executeActions, validateActions, type ComputerAction } from "./computer-actions.js";
-import { describeApiError } from "./agent-config.js";
+import { classifyApiFailure, describeApiError, type ApiFailureKind } from "./agent-config.js";
 
 export interface ComputerApi {
   create(request: ResponseCreateParamsNonStreaming, options: {
@@ -26,9 +26,11 @@ export interface AgentResult {
   message: string;
   finalMessage: string;
   screenshotDirectory: string;
+  apiFailure?: ApiFailureKind;
   stats: {
     requests: number; actions: number; screenshotFeedback: number; elapsedMs: number;
     inputTokens: number; outputTokens: number;
+    inputTokenResponses?: number; outputTokenResponses?: number;
   };
 }
 export interface AgentOptions {
@@ -179,7 +181,8 @@ export async function runComputerAgent(page: Page, task: string, options: AgentO
   if (options.signal?.aborted) cancel();
   const expire = () => controller.abort(new AgentStop("runtime_limit", "Total agent runtime limit reached."));
   const timer = setTimeout(expire, limits.maxRuntimeMs);
-  const stats: AgentResult["stats"] = { requests: 0, actions: 0, screenshotFeedback: 0, elapsedMs: 0, inputTokens: 0, outputTokens: 0 };
+  const stats: AgentResult["stats"] = { requests: 0, actions: 0, screenshotFeedback: 0, elapsedMs: 0, inputTokens: 0, outputTokens: 0, inputTokenResponses: 0, outputTokenResponses: 0 };
+  let apiFailure: ApiFailureKind | undefined;
   let directory = "";
   let finalMessage = "";
   const check = () => {
@@ -189,8 +192,8 @@ export async function runComputerAgent(page: Page, task: string, options: AgentO
   };
   const finish = (reason: TerminationReason, message: string): AgentResult => {
     stats.elapsedMs = Math.round(now() - started);
-    log(`Termination: ${reason}. ${message} Elapsed: ${stats.elapsedMs} ms. Requests: ${stats.requests}; executed actions: ${stats.actions}; tokens in/out: ${stats.inputTokens}/${stats.outputTokens}.`);
-    return { terminationReason: reason, message, finalMessage, screenshotDirectory: directory, stats: { ...stats } };
+    log(`Termination: ${reason}. ${message} Elapsed: ${stats.elapsedMs} ms. Requests: ${stats.requests}; executed actions: ${stats.actions}; tokens in/out: ${stats.inputTokenResponses ? stats.inputTokens : "unavailable"}/${stats.outputTokenResponses ? stats.outputTokens : "unavailable"}.`);
+    return { terminationReason: reason, message, finalMessage, screenshotDirectory: directory, apiFailure, stats: { ...stats } };
   };
 
   try {
@@ -236,6 +239,7 @@ export async function runComputerAgent(page: Page, task: string, options: AgentO
         if (controller.signal.aborted) throw controller.signal.reason;
         if (requestController.signal.aborted) throw requestController.signal.reason;
         if (error instanceof AgentStop) throw error;
+        apiFailure = classifyApiFailure(error);
         throw new AgentStop("api_error", describeApiError(error));
       } finally {
         clearTimeout(requestTimer);
@@ -246,8 +250,12 @@ export async function runComputerAgent(page: Page, task: string, options: AgentO
       log(`Response ID: ${identifier(response.id)}.`);
       if (response.usage && typeof response.usage === "object") {
         const usage = record(response.usage);
-        if (typeof usage.input_tokens === "number" && Number.isSafeInteger(usage.input_tokens) && usage.input_tokens >= 0) stats.inputTokens += usage.input_tokens;
-        if (typeof usage.output_tokens === "number" && Number.isSafeInteger(usage.output_tokens) && usage.output_tokens >= 0) stats.outputTokens += usage.output_tokens;
+        if (typeof usage.input_tokens === "number" && Number.isSafeInteger(usage.input_tokens) && usage.input_tokens >= 0) {
+          stats.inputTokens += usage.input_tokens; stats.inputTokenResponses = (stats.inputTokenResponses ?? 0) + 1;
+        }
+        if (typeof usage.output_tokens === "number" && Number.isSafeInteger(usage.output_tokens) && usage.output_tokens >= 0) {
+          stats.outputTokens += usage.output_tokens; stats.outputTokenResponses = (stats.outputTokenResponses ?? 0) + 1;
+        }
       }
       const inspected = inspectResponse(raw, page, seenCalls);
       if (!inspected.calls.length) {

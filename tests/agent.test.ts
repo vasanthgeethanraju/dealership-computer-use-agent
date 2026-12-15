@@ -358,6 +358,17 @@ test("configuration checks credentials and model without exposing credentials", 
   assert.match(describeApiError({ status: 403 }), /permissions/);
 });
 
+for (const [failure, error] of [["authentication", { status: 401 }], ["quota", { status: 429, code: "insufficient_quota" }]] as const) {
+  test(`V3 agent exposes ${failure} metadata and missing usage coverage without raw errors`, async (t) => {
+    const f = await fixture(t);
+    const result = await f.run({ api: { create: async () => { throw error; } } });
+    assert.equal(result.apiFailure, failure);
+    assert.equal(result.stats.inputTokenResponses, 0);
+    assert.equal(result.stats.outputTokenResponses, 0);
+    assert.match(f.logs.join("\n"), /tokens in\/out: unavailable\/unavailable/);
+  });
+}
+
 function installReadOnlyUi(f: Awaited<ReturnType<typeof fixture>>, state: { editable: string; id: string; findings: string }, listReady = true) {
   const visible = { waitFor: async () => {} };
   Object.assign(f.rawPage, {

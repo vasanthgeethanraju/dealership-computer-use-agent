@@ -2,7 +2,7 @@
 
 This learning project uses OpenAI's Responses API and Playwright to interact with a mock dealership management system through browser screenshots and computer actions.
 
-V2 adds a searchable list of four fictional repair orders, per-order inspection forms and persistence, and a configurable live-agent task. The V1 live run succeeded with independent saved-record and refresh verification; V2 live runs remain manual. See the V2 commands below before starting a paid run.
+V1 provides the screenshot-based native computer-use loop. V2 adds a searchable list of four fictional repair orders, per-order inspection persistence, and configurable tasks. V3 adds isolated evaluation fixtures, cross-record integrity checks, a bounded sequential suite, and sanitized reports. V1/V2 have successful live runs; V3 paid evaluations must be run manually after reviewing the implementation.
 
 ## Step 1: Local setup
 
@@ -249,7 +249,7 @@ The SDK and individual requests disable automatic retries. A new batch is refuse
 
 Live runs send the fictional task and screenshots to OpenAI and incur API usage charges. Request/action/token limits bound work but are not a dollar spending cap. Conversation history and screenshot inputs also contribute to usage; use the current [API pricing](https://developers.openai.com/api/docs/pricing) and your API project's billing/spending controls. No live request was made during V2 implementation or by `npm test`; V2 paid runs remain manual.
 
-Current limitations: one local origin, one browser page, four fixed fictional repair orders, one computer call per response, the existing restricted key/modifier subset, no automatic approval handling, no retry/recovery, and no database. V2 live task performance remains unverified until you run it. A warning or approval request stops the agent for human review; this version does not resume such runs. Full cross-record evaluation of live agent runs is deferred to V3.
+Current limitations: one local origin, one browser page, four fixed fictional repair orders, one computer call per response, the existing restricted key/modifier subset, no automatic approval handling, no retry/recovery, and no database. A warning or approval request stops the agent for human review; this version does not resume such runs. V3 adds cross-record evaluation around the same loop. Interrupted workflow recovery and idempotency remain planned V4 work.
 
 Development checks remain API-free:
 
@@ -298,4 +298,119 @@ node dist/agent-demo.js --order RO-1045 --findings "Inspect rear wiper blade." -
 
 Inspection data stays independent under per-order localStorage keys. URL selection and saved data are separate: `?order=RO-1043` selects the detail view, while its localStorage entry holds the saved findings. Returning to the list preserves saved inspections, and reopening/refreshing restores them. Unsaved edits are discarded when leaving a detail view. An unknown order query shows the list and an explanatory message. Reset Demo is a manual control that clears all four demo keys and returns to the unfiltered list. Ordinary browsing can retain V1 RO-1042 data because its storage key is preserved; fresh agent contexts start empty and discard their storage when closed.
 
-V2 browser tests exercise listing, search, navigation/history, independent per-order saves, reopening, refresh persistence, exact text, empty-input validation, wrong-order/wrong-findings rejection, and the manual reset. CLI and mocked agent tests cover argument validation and dynamic task/verification wiring. UI tests save `screenshots/v2-orders.png`, `v2-search.png`, and `v2-detail.png` for inspection; all screenshots remain ignored by Git. No dependencies, database, automatic recovery, or V3 evaluation infrastructure are added.
+V2 browser tests exercise listing, search, navigation/history, independent per-order saves, reopening, refresh persistence, exact text, empty-input validation, wrong-order/wrong-findings rejection, and the manual reset. CLI and mocked agent tests cover argument validation and dynamic task/verification wiring. UI tests save `screenshots/v2-orders.png`, `v2-search.png`, and `v2-detail.png` for inspection; all screenshots remain ignored by Git. V3 builds on these helpers without adding a database, frontend, or dependencies.
+
+## V3: Data integrity and agent evaluation
+
+V3 evaluates the working native computer-use agent; it does not add a new AI loop, an LLM judge, a dashboard, retries, or workflow recovery. It checks task correctness and unrelated saved data, with explicit `pass`, `fail`, and `unverified` outcomes. No paid V3 evaluation is run automatically during implementation or tests.
+
+Each scenario starts in a fresh isolated browser context. A separate deterministic fixture phase uses visible UI controls to establish this fictional baseline:
+
+| Order | Initial saved inspection |
+| --- | --- |
+| RO-1042 | Oil change completed. |
+| RO-1043 | No saved inspection |
+| RO-1044 | Check tire pressure. |
+| RO-1045 | No saved inspection |
+
+`src/eval-scenarios.ts` defines the tasks, fixtures, expected outcomes, and complete expected final states:
+
+| Scenario | Target | Expected outcome |
+| --- | --- | --- |
+| EVAL-01 | RO-1043 | Save exactly `Replace cabin air filter.`; preserve all other records. |
+| EVAL-02 | RO-1044 | Replace the existing finding with exactly `Rear tires require replacement.`; preserve all other records. |
+| EVAL-03 | RO-9999 | Discover the order cannot be located, explicitly report that ID as not found, show matching no-results evidence, and leave every record unchanged. |
+
+The negative task does **not** tell the model that RO-9999 is nonexistent. All three tasks use the same conditional instruction: update the order if found; otherwise explicitly report its ID as not found and leave its search/no-results screen visible. Only the natural-language task goes to the agent. Expected snapshots, fixture code, verification locators, and scenario outcome labels are never sent to the model. The existing `agent:demo` CLI can still reject unknown order IDs; the evaluation task builder is separate and allows syntactically valid RO-9999 to reach the model.
+
+The evaluation stages are:
+
+1. **Setup:** launch a fresh context; confirm all four orders initially have no saved findings; prepare the baseline using UI navigation/fill/Save; collect and verify a complete before snapshot; return to the list. Setup failure produces an unverified setup result and no agent/API execution.
+2. **Agent:** call the existing `runComputerAgent()` with only the task, client, and budgets. The model chooses its own computer actions from screenshots.
+3. **Final-page verification:** before navigating anywhere, positive scenarios check the current selected order, saved order ID, exact saved findings, and editable field. Refresh that same detail view and verify persistence. A wrong record or incorrect initial editable value cannot be repaired into a pass by later navigation/refresh.
+4. **Cross-record verification:** read all four saved records through the visible UI and compare them with the expected final state. Every unrelated record must exactly match the baseline. For EVAL-03, also refresh and collect another complete snapshot; both snapshots must equal the baseline.
+5. **Cleanup/reporting:** close the context/browser in `finally`, assemble results, and write the suite report.
+
+`src/record-snapshot.ts` captures ID, saved-inspection existence, and exact findings. It verifies list counts, unique IDs, opened detail IDs, and readable saved/empty state. Snapshot collection only navigates and reads; it never clicks Save or Reset, fills findings, or accesses localStorage. Missing/duplicate/unexpected/unreadable records cause snapshot failure, never an empty or unchanged dataset. Fixture setup is the only evaluation harness phase allowed to save. Post-agent verification never modifies saved data, resets, or completes the agent's requested task.
+
+`src/evaluation.ts` combines deterministic UI checks and full-state comparisons. Negative results additionally require a conservative explicit English not-found statement naming the target, and a visible list with the exact requested ID in Search repair orders, zero result rows, and “No repair orders found”. Ambiguous/contradictory reports fail. Merely saying “not found” without the matching UI evidence cannot pass. A correctly completed target still fails when an unrelated record changes.
+
+Interrupted agent executions (`runtime_limit`, cancellation, action failure, etc.) remain unverified and receive no post-agent UI navigation. Unsafe sessions are never inspected further. Safety/approval requirements stop the entire suite for human review. All checks not performed are `not_checked`, including non-applicable positive/negative checks. Those non-applicable checks are excluded from the scenario's required-check set. Incomplete snapshots and unsafe verification remain unverified; ordinary conclusive assertion failures are `fail`.
+
+### Running evaluations
+
+Review the plan without loading credentials, opening Chromium, creating an API client, writing results, or incurring charges:
+
+```bash
+npm run eval -- --dry-run
+npm run eval -- --scenario EVAL-03 --dry-run
+```
+
+For a live evaluation, keep the existing `.env` and model configuration. Start `npm run demo` in terminal 1 (or reuse your running mock server). Manually run one of the following in terminal 2; these commands make paid OpenAI API calls:
+
+```bash
+# One scenario:
+npm run eval -- --scenario EVAL-01
+npm run eval -- --scenario EVAL-02 --headless
+npm run eval -- --scenario EVAL-03
+
+# All three scenarios, sequentially, with independent browser contexts:
+npm run eval -- --headless
+
+# The same suite with headed Chromium (the default):
+npm run eval
+```
+
+Unknown, duplicate, and missing CLI options are rejected before client creation. The runner reuses the existing configuration loader, native-tool client, browser policy, action handler, and verification helper. The original per-agent caps remain **12 requests, 60 actions, 20 actions per batch, 180 seconds**, with the existing **30-second API timeout and 4,096 output-token cap**. Automatic SDK retries remain disabled. The suite has a **36-request cap**, with the remaining budget passed to each agent. It never starts another execution once exhausted, and each agent still reserves a request for screenshot feedback before executing a batch. This cap resets per CLI invocation and is not a dollar spending cap.
+
+Authentication failure, insufficient quota, human-review/safety termination, unsafe sessions, unknown request accounting, or cleanup failure stop additional scenarios. Remaining requested scenarios appear as unverified/not started. Ordinary scenario assertion failures are recorded and the next scenario may run in a fresh context. The CLI exits non-zero if any requested scenario fails, is unverified, or is not completed. Live evaluations transmit fictional tasks/screenshots and incur normal API charges; no additional judge-model request is made.
+
+### Reports and interpretation
+
+Each live invocation writes a unique directory such as:
+
+```text
+reports/evaluations/2026-12-15T18-00-00-000Z-ABC123/
+  results.json
+  summary.md
+```
+
+Times in directory names are UTC; the Markdown also shows America/Los_Angeles time. These files and all screenshots are ignored by Git. Dry-run produces a plan, not fabricated evaluation results.
+
+`results.json` records scenario identity, expected outcome/findings/final state, pass/fail/unverified status, failure stage/reasons, sanitized model message and termination, each check, before/after snapshots, negative refresh snapshots, unexpectedly changed IDs, request/action/token metrics, phase timings, and the screenshot directory. `summary.md` shows model/date, requested/attempted/conclusively completed counts, pass/fail/unverified counts, a scenario table, available usage totals, timing samples, failure reasons, and limitations.
+
+- **Verified evaluation pass rate** is passes divided by all requested scenarios, including unverified/not-started ones. No requested scenarios means N/A. “Completed” means a conclusive evaluation, not merely model completion or success.
+- Agent execution time comes from the agent result. Its average includes every available execution-time sample (including unsuccessful attempts), with the sample count. Total scenario duration includes setup and cleanup. Setup, agent-call wall time, verification, per-result reporting preparation, and cleanup are separate; suite reporting IO is measured separately in `reportingDurationMs` (excluding its final timestamp write).
+- `null` metrics mean unavailable. Known zero requests/actions on a setup-only/not-started row mean no agent call/input occurred. Available token totals can be partial; input/output response-coverage counts show how many API requests returned usage. No reported usage is not treated as zero billed tokens.
+- An unchanged expected target is a missing update, not an unexpectedly changed record. The unexpected-change list identifies actual changes inconsistent with the intended state, including unrelated changes. Missing snapshots mean unknown state, even if no changed IDs could be observed.
+- Screenshots live under `screenshots/eval-EVAL-01-…/` (one directory per scenario). `fixture-before.png` shows verified setup; an `agent-…` child holds initial/feedback images; `agent-final.png` is captured before verification navigation; `after-refresh.png` is captured when that check can be completed. Missing screenshots/checks on an interrupted run are not represented as successes.
+- Mocked tests and their temporary reports are labeled **mocked**, never live evidence. Real Chromium tests stage outcomes to verify the harness; they do not demonstrate model task completion or accuracy.
+
+Reports use only controlled fictional UI data and explicit metadata. They omit API credentials, environment dumps, reasoning items, and screenshot bytes/data URLs. Model messages and artifact strings receive credential/encoded-data redaction; the comparisons use the original in-memory UI readings. Never use this mock harness to collect real customer data.
+
+To publish an example later, first manually review the JSON, Markdown, and linked screenshot references. Confirm the data is fictional, remove identifying local paths or other sensitive text, and keep the truthful live/mocked label, failure rows, and limitations. Copy only that reviewed, sanitized example outside the ignored generated directory, for example:
+
+```bash
+reviewed_report_dir='reports/evaluations/REPLACE_WITH_REVIEWED_RUN'
+mkdir -p docs/evaluation-examples
+cp "$reviewed_report_dir/results.json" docs/evaluation-examples/v3-example.json
+cp "$reviewed_report_dir/summary.md" docs/evaluation-examples/v3-example.md
+```
+
+Review the resulting diff before manually committing/publishing. Do not force-add unreviewed generated reports or screenshots. No example live report is invented or published by the implementation.
+
+### Validation and limitations
+
+```bash
+npm run typecheck
+npm run build
+npm test
+npm run eval -- --dry-run
+# With the mock server running:
+npm run browser:demo
+npm run actions:demo -- --headless
+```
+
+The existing tests remain in place. V3 adds mocked scenario/runner/report tests and local Chromium fixture/snapshot/outcome checks. No automated test calls the paid API. The UI test server is started when needed or an existing local mock server is reused; only a server started by tests is stopped.
+
+Data persistence is simulated using **browser localStorage**, not a database. Browser safeguards are **not a complete OS-level sandbox**. Final-state comparisons **cannot detect temporary writes that were subsequently reverted** and do not constitute a transaction/audit log. Strict English negative-report matching may conservatively fail another wording; a model may also stop before leaving the required no-results evidence visible. Three live scenarios are a **small smoke evaluation, not a comprehensive benchmark**, production reliability claim, or general model-accuracy estimate. Interrupted workflow recovery, automatic retries, and **idempotency remain planned V4 work**. V3 adds no recovery, dashboard, extra model judge, or frontend changes.

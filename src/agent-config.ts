@@ -4,6 +4,13 @@ import OpenAI from "openai";
 import type { ComputerApi } from "./agent.js";
 
 export interface AgentConfig { apiKey: string; model: string }
+export type ApiFailureKind = "authentication" | "quota" | "other";
+export function classifyApiFailure(error: unknown): ApiFailureKind {
+  if (!error || typeof error !== "object") return "other";
+  if ("status" in error && error.status === 401) return "authentication";
+  if ("code" in error && error.code === "insufficient_quota") return "quota";
+  return "other";
+}
 
 export function readAgentConfig(env: NodeJS.ProcessEnv): AgentConfig {
   const apiKey = env.OPENAI_API_KEY?.trim();

@@ -6,6 +6,10 @@ import { MOCK_ORIGIN } from "../src/browser-safety.js";
 import { REPAIR_ORDER_IDS } from "../src/demo-options.js";
 import { createDemoServer } from "../src/server.js";
 import { verifySavedInspection } from "../src/verification.js";
+import type { AgentResult } from "../src/agent.js";
+import { EVAL_SCENARIOS, BASELINE_STATE } from "../src/eval-scenarios.js";
+import { assessEvaluation, observeEvaluation } from "../src/evaluation.js";
+import { collectRecordSnapshot, prepareEvaluationFixture } from "../src/record-snapshot.js";
 
 const server = createDemoServer();
 let ownsServer = false;
@@ -29,8 +33,8 @@ after(async () => {
   if (ownsServer) await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
 });
 
-function uiTest(name: string, check: (page: Page) => Promise<void>) {
-  test(`V2 browser: ${name}`, { timeout: 30_000 }, async () => {
+function uiTest(name: string, check: (page: Page) => Promise<void>, version = "V2") {
+  test(`${version} browser: ${name}`, { timeout: 30_000 }, async () => {
     const session = await launchBrowser({ headless: true });
     try {
       await session.page.getByRole("heading", { name: "Repair orders", exact: true }).waitFor({ state: "visible" });
@@ -205,3 +209,94 @@ uiTest("unknown detail query shows the list and an explanatory message", async (
   assert.equal(await page.getByText("Repair order not found. Choose an order from the list.", { exact: true }).isVisible(), true);
   assert.equal(await page.getByLabel("Inspection Findings", { exact: true }).isVisible(), false);
 });
+
+// These stage outcomes in a LOCAL UI TEST. No live agent/API is involved.
+const mockCompletedAgent = (message = "Mocked task complete."): AgentResult => ({
+  terminationReason: "model_completed", finalMessage: message, message: "Mocked UI outcome.", screenshotDirectory: "",
+  stats: { requests: 0, actions: 0, elapsedMs: 0, inputTokens: 0, outputTokens: 0, screenshotFeedback: 0 },
+});
+
+uiTest("prepares and reads a complete real-Chromium baseline without changing it during snapshots", async (page) => {
+  const before = await prepareEvaluationFixture(page, BASELINE_STATE);
+  assert.deepEqual(before, BASELINE_STATE);
+  assert.deepEqual(await collectRecordSnapshot(page), before);
+  assert.equal(new URL(page.url()).searchParams.has("order"), false);
+  await assert.rejects(prepareEvaluationFixture(page, BASELINE_STATE), /fresh/);
+  assert.deepEqual(await collectRecordSnapshot(page), before);
+}, "V3");
+
+for (const scenario of EVAL_SCENARIOS.filter((item) => item.expectedOutcome === "update")) {
+  uiTest(`verifies staged ${scenario.id} update, exact text, refresh, and all unrelated records`, async (page) => {
+    const before = await prepareEvaluationFixture(page, scenario.initialState);
+    await open(page, scenario.targetOrderId);
+    await save(page, scenario.targetOrderId, scenario.requestedFindings);
+    const observed = await observeEvaluation(page, scenario, mockCompletedAgent());
+    const result = assessEvaluation(scenario, "model_completed", before, observed);
+    assert.equal(result.status, "pass");
+    assert.equal(observed.checks.persistence, "pass");
+    assert.deepEqual(observed.afterSnapshot, scenario.expectedFinalState);
+    assert.deepEqual(result.unexpectedlyChangedRecordIds, []);
+  }, "V3");
+}
+
+uiTest("checks the wrong final page before cross-record navigation and never repairs it", async (page) => {
+  const scenario = EVAL_SCENARIOS[0];
+  const before = await prepareEvaluationFixture(page, scenario.initialState);
+  await open(page, "RO-1042");
+  await save(page, "RO-1042", scenario.requestedFindings);
+  const observed = await observeEvaluation(page, scenario, mockCompletedAgent());
+  const result = assessEvaluation(scenario, "model_completed", before, observed);
+  assert.equal(observed.checks.targetRecord, "fail");
+  assert.equal(observed.checks.exactFindings, "not_checked");
+  assert.equal(result.status, "fail");
+  assert.deepEqual(result.unexpectedlyChangedRecordIds, ["RO-1042"]);
+  assert.equal(observed.afterSnapshot?.find((record) => record.repairOrderId === "RO-1043")?.findings, "");
+}, "V3");
+
+uiTest("retains an editable-field failure even if refresh restores correct saved data", async (page) => {
+  const scenario = EVAL_SCENARIOS[0];
+  const before = await prepareEvaluationFixture(page, scenario.initialState);
+  await open(page, scenario.targetOrderId);
+  await save(page, scenario.targetOrderId, scenario.requestedFindings);
+  await page.getByLabel("Inspection Findings", { exact: true }).fill("Incorrect unsaved text.");
+  const observed = await observeEvaluation(page, scenario, mockCompletedAgent());
+  assert.equal(observed.checks.exactFindings, "fail");
+  assert.equal(observed.checks.persistence, "pass");
+  assert.equal(assessEvaluation(scenario, "model_completed", before, observed).status, "fail");
+}, "V3");
+
+uiTest("requires real no-results evidence and two unchanged snapshots for a staged negative outcome", async (page) => {
+  const scenario = EVAL_SCENARIOS[2];
+  const before = await prepareEvaluationFixture(page, scenario.initialState);
+  await page.getByLabel("Search repair orders", { exact: true }).fill("RO-9999");
+  await page.getByText("No repair orders found", { exact: true }).waitFor({ state: "visible" });
+  await captureScreenshot(page, "v3-no-results.png");
+  const observed = await observeEvaluation(page, scenario, mockCompletedAgent("RO-9999 was not found. No records were modified."));
+  assert.equal(observed.checks.notFoundEvidence, "pass");
+  assert.deepEqual(observed.afterSnapshot, before);
+  assert.deepEqual(observed.persistenceSnapshot, before);
+  assert.equal(assessEvaluation(scenario, "model_completed", before, observed).status, "pass");
+}, "V3");
+
+uiTest("rejects a false not-found claim without matching search/no-results evidence", async (page) => {
+  const scenario = EVAL_SCENARIOS[2];
+  const before = await prepareEvaluationFixture(page, scenario.initialState);
+  await page.getByLabel("Search repair orders", { exact: true }).fill("RO-1043");
+  const observed = await observeEvaluation(page, scenario, mockCompletedAgent("RO-9999 was not found."));
+  assert.equal(observed.checks.notFoundEvidence, "fail");
+  assert.equal(assessEvaluation(scenario, "model_completed", before, observed).status, "fail");
+}, "V3");
+
+uiTest("detects an unintended saved change despite a correct no-results screen", async (page) => {
+  const scenario = EVAL_SCENARIOS[2];
+  const before = await prepareEvaluationFixture(page, scenario.initialState);
+  await open(page, "RO-1042");
+  await save(page, "RO-1042", "Inspect front suspension.");
+  await back(page);
+  await page.getByLabel("Search repair orders", { exact: true }).fill("RO-9999");
+  const observed = await observeEvaluation(page, scenario, mockCompletedAgent("RO-9999 was not found."));
+  const result = assessEvaluation(scenario, "model_completed", before, observed);
+  assert.equal(observed.checks.notFoundEvidence, "pass");
+  assert.equal(result.status, "fail");
+  assert.deepEqual(result.unexpectedlyChangedRecordIds, ["RO-1042"]);
+}, "V3");
