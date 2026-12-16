@@ -193,7 +193,7 @@ export async function saveAgentScreenshot(directory: string, filename: string, i
   await writeFile(join(directory, filename), image);
 }
 
-function screenshotReference(directory: string, filename: string) {
+export function screenshotReference(directory: string, filename: string) {
   return relative(fileURLToPath(new URL("../", import.meta.url)), join(directory, filename)).replaceAll("\\", "/");
 }
 

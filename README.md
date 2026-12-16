@@ -2,7 +2,7 @@
 
 A local prototype that updates fictional dealership inspection records through screenshots, mouse clicks, and keyboard actions. It explores UI-based integration with independent checks of task completion and data integrity.
 
-**Verified:** V3 passed 3/3 live smoke scenarios, with zero unexpected final record changes and 11.893 seconds average agent execution. V4 is tested with mocked responses and local Chromium; live V4 evaluations have not been run. [Results and methodology](#verified-results).
+**Verified:** V3 passed 3/3 live smoke scenarios, with zero unexpected final record changes and 11.893 seconds average agent execution. V4 stabilization is tested with mocked responses and local Chromium; manual live re-verification is pending. [Results and methodology](#verified-results).
 
 **Current:** V4 adds bounded recovery, read-before-write reconciliation, write auditing, and UI-change scenarios. **Next:** authorized external staging integration remains proposed V5 work.
 
@@ -103,7 +103,7 @@ The latest complete live suite ran on **December 15, 2026**, using **gpt-6.2-sol
 
 | Measure | Verified result |
 | --- | --- |
-| Automated tests — current separate API-free suite | 252 passed |
+| Automated tests — current separate API-free suite | 264 passed |
 | Live evaluation scenarios | 3/3 passed |
 | Unexpected final record changes | 0 |
 | Average agent execution | 11.893 seconds, n=3 |
@@ -126,7 +126,7 @@ npm run build
 npm test
 ```
 
-The **252 passing tests** preserve the previous 217 cases and add mocked-response/real-Chromium coverage for interruptions, stale batches, recovery, shared budgets, duplicate saves, reverted writes, UI variants, audit evidence, and cleanup. Tests make no paid API calls. UI tests start or reuse the local mock server and stop only a server they started.
+The **264 passing tests** preserve the previous 252 cases and add 12 focused safe-stop and diagnostics regressions. Coverage includes interruptions, stale batches, recovery, shared budgets, duplicate saves, reverted writes, UI variants, audit evidence, and cleanup. Tests make no paid API calls. UI tests start or reuse the local mock server and stop only a server they started.
 
 [GitHub Actions CI](.github/workflows/ci.yml) runs on pushes and pull requests using Node.js 24 on Ubuntu 24.04. It runs `npm ci`, installs Chromium with its Linux dependencies, and runs the three checks above. CI uses no API credentials and runs no live agent or live evaluations.
 
@@ -135,6 +135,8 @@ The shared example preserves one actual live run. Tests with mocked responses or
 ## V4 workflow recovery
 
 The [recovery design](docs/v4-recovery.md) uses in-memory checkpoints confirmed by visible state, committed-write events, or independent verification. Between actions, the executor checks for **Simulated session expired**. Detection stops the remaining batch and captures its screen. Recovery restores the session through **Restore Session**, reads the original record, and either skips an already-satisfied save, resumes from the unchanged pre-write baseline, or stops for human review/unverified state. A fresh model conversation resumes the original business task; action batches are never replayed.
+
+The [EVAL-06 debugging note](docs/v4-stabilization.md) records an actual safe-stop language-matching failure and its regression fix. Workflow and evaluation now share the same conservative predicate. Failed reports include sanitized final messages, failed checks, expected/observed behavior, and artifact references. Historical reports remain unchanged; no new live V4 pass rate is claimed before manual reruns.
 
 Read-only reconciliation and session restoration are deterministic. The model still enters findings and performs every requested save. Reconciliation assumes an isolated single writer; it is not exactly-once delivery. Recovery uses the original **12-request / 60-action / 180-second** scenario budget and allows one attempt. The expanded suite has a **96-request hard cap**; recovery does not receive an extra request allowance. EVAL-08 normally uses zero model requests.
 
@@ -171,7 +173,7 @@ Each scenario shares at most **12 requests, 60 actions, and 180 seconds** across
 | V1 | Complete — `v0.1.0` | Computer-use loop, guarded actions, isolated browser, saved-record verification. |
 | V2 | Complete — `v0.2.0` | Multiple orders, search/detail UI, per-record persistence, configurable tasks. |
 | V3 | Complete — `v0.3.0` | Fixtures, cross-record checks, negative scenario, metrics and reports. |
-| V4 | Implemented; local tests, live evaluation pending | Bounded recovery, read-before-write reconciliation, write/action audits, UI-change evaluation. |
+| V4 | Implemented; stabilization live rerun pending | Bounded recovery, read-before-write reconciliation, write/action audits, UI-change evaluation. |
 | V5 | Proposed | Authorized external DMS staging integration and broader evaluation. |
 
 V5 remains proposed. The published V3 smoke report is historical evidence and has not been replaced with mocked V4 results.

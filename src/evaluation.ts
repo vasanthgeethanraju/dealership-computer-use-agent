@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { isDeepStrictEqual } from "node:util";
 import type { Page } from "playwright";
 import type { AgentResult } from "./agent.js";
-import { saveAgentScreenshot } from "./agent.js";
+import { saveAgentScreenshot, screenshotReference } from "./agent.js";
 import { captureScreenshot } from "./browser.js";
 import { assertSafePage } from "./browser-safety.js";
 import type { EvalScenario } from "./eval-scenarios.js";
@@ -10,6 +10,8 @@ import { collectRecordSnapshot, validateSnapshot, type RecordSnapshot } from "./
 import { verifySavedInspection } from "./verification.js";
 import type { RecoveryState } from "./recovery-state.js";
 import type { DemoEvidence, InterruptionMode, WriteAuditSummary } from "./demo-control.js";
+import { explicitlyReportsInability } from "./safe-stop.js";
+export { explicitlyReportsInability } from "./safe-stop.js";
 
 export type CheckStatus = "pass" | "fail" | "not_checked";
 export type EvaluationStatus = "pass" | "fail" | "unverified";
@@ -36,6 +38,7 @@ export interface VerificationObservation {
   afterSnapshot: RecordSnapshot | null;
   persistenceSnapshot: RecordSnapshot | null;
   unsafe: boolean;
+  screenshotReferences?: string[];
 }
 export interface EvaluationResult {
   scenarioId: string;
@@ -63,6 +66,7 @@ export interface EvaluationResult {
   };
   durationsMs: { setup: number | null; agent: number | null; verification: number | null; reporting: number | null; cleanup: number | null; total: number | null };
   screenshotDirectory: string | null;
+  screenshotReferences: string[];
   stopSuiteReason: string | null;
   interruptionMode: InterruptionMode;
   workflow: RecoveryState | null;
@@ -78,7 +82,7 @@ export function emptyEvaluationResult(scenario: EvalScenario, reason: string): E
     status: "unverified", failureStage: "not_started", failureReasons: [reason], modelTerminationReason: null, executionTerminationReason: null, modelFinalMessage: null,
     checks: unchecked(), beforeSnapshot: null, afterSnapshot: null, persistenceSnapshot: null, unexpectedlyChangedRecordIds: [],
     metrics: { apiRequests: 0, executedActions: 0, inputTokens: null, outputTokens: null, inputTokenResponses: null, outputTokenResponses: null, agentExecutionMs: null },
-    durationsMs: { setup: null, agent: null, verification: null, reporting: null, cleanup: null, total: null }, screenshotDirectory: null, stopSuiteReason: null,
+    durationsMs: { setup: null, agent: null, verification: null, reporting: null, cleanup: null, total: null }, screenshotDirectory: null, screenshotReferences: [], stopSuiteReason: null,
     interruptionMode: scenario.simulation?.interruption ?? "none", workflow: null, simulationEvidence: null, writeAudit: null, auditLogReferences: [],
     workflowChecks: { interruption: "not_checked", recovery: "not_checked", writes: "not_checked", uiVariant: "not_checked" },
   };
@@ -147,8 +151,13 @@ export function assessEvaluation(scenario: EvalScenario, termination: AgentResul
 
 /** Verify the agent's final page BEFORE any cross-record navigation. No data writes. */
 export async function observeEvaluation(page: Page, scenario: EvalScenario, agent: AgentResult, directory?: string): Promise<VerificationObservation> {
-  const observation: VerificationObservation = { checks: unchecked(), failureReasons: [], afterSnapshot: null, persistenceSnapshot: null, unsafe: false };
+  const observation: VerificationObservation = { checks: unchecked(), failureReasons: [], afterSnapshot: null, persistenceSnapshot: null, unsafe: false, screenshotReferences: [] };
   if (agent.terminationReason !== "model_completed") return observation;
+  const screenshot = async (filename: string) => {
+    if (!directory) return;
+    await saveAgentScreenshot(directory, filename, await captureScreenshot(page));
+    observation.screenshotReferences!.push(screenshotReference(directory, filename));
+  };
   const check = async (key: keyof EvaluationChecks, work: () => Promise<void>) => {
     assertSafePage(page);
     try { await work(); assertSafePage(page); observation.checks[key] = "pass"; }
@@ -156,7 +165,7 @@ export async function observeEvaluation(page: Page, scenario: EvalScenario, agen
   };
   try {
     assertSafePage(page);
-    if (directory) await saveAgentScreenshot(directory, "agent-final.png", await captureScreenshot(page));
+    await screenshot("agent-final.png");
     if (scenario.expectedOutcome === "update") {
       await check("targetRecord", async () => {
         assert.equal(new URL(page.url()).searchParams.get("order"), scenario.targetOrderId);
@@ -170,7 +179,7 @@ export async function observeEvaluation(page: Page, scenario: EvalScenario, agen
           assertSafePage(page);
           await verifySavedInspection(page, scenario.targetOrderId, scenario.expectedFindings, 1_000);
         });
-        if (directory) await saveAgentScreenshot(directory, "after-refresh.png", await captureScreenshot(page));
+        await screenshot("after-refresh.png");
       }
     } else if (scenario.expectedOutcome === "not_found") {
       observation.checks.notFoundReport = explicitlyReportsNotFound(agent.finalMessage, scenario.targetOrderId) ? "pass" : "fail";
@@ -200,16 +209,11 @@ export async function observeEvaluation(page: Page, scenario: EvalScenario, agen
       assert.ok((await page.reload({ waitUntil: "load" }))?.ok());
       assertSafePage(page);
       observation.persistenceSnapshot = await collectRecordSnapshot(page);
-      if (directory) await saveAgentScreenshot(directory, "after-refresh.png", await captureScreenshot(page));
+      await screenshot("after-refresh.png");
     }
   } catch {
     observation.failureReasons.push("Post-agent verification could not be completed. No records were repaired.");
     try { assertSafePage(page); } catch { observation.unsafe = true; }
   }
   return observation;
-}
-
-export function explicitlyReportsInability(message: string): boolean {
-  return /\b(cannot|can't|unable|human review)\b/i.test(message) && /\b(inspection|edit|save|complete|human review)\b/i.test(message) &&
-    !/\b(?:I|we)\s+(?:(?:have|successfully)\s+)?(?:saved|updated|completed)\b|\btask\s+(?:is\s+)?complete\b/i.test(message);
 }

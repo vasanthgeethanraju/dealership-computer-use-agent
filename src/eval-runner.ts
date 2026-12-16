@@ -4,7 +4,7 @@ import { basename, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Page } from "playwright";
 import { createComputerApi, loadAgentConfig } from "./agent-config.js";
-import { DEFAULT_AGENT_LIMITS, runComputerAgent, saveAgentScreenshot, type AgentResult, type ComputerApi } from "./agent.js";
+import { DEFAULT_AGENT_LIMITS, runComputerAgent, saveAgentScreenshot, screenshotReference, type AgentResult, type ComputerApi } from "./agent.js";
 import { captureScreenshot, launchBrowser } from "./browser.js";
 import { assertSafePage } from "./browser-safety.js";
 import { EVAL_SCENARIOS, type EvalScenario } from "./eval-scenarios.js";
@@ -82,6 +82,7 @@ async function runScenario(scenario: EvalScenario, options: SuiteOptions, remain
     }
     assertSafePage(session.page);
     await saveAgentScreenshot(directory, "fixture-before.png", await captureScreenshot(session.page));
+    result.screenshotReferences.push(screenshotReference(directory, "fixture-before.png"));
     result.checks.fixture = "pass";
     endPhase();
 
@@ -129,6 +130,7 @@ async function runScenario(scenario: EvalScenario, options: SuiteOptions, remain
     } else {
       stage = "verification"; phaseStart = performance.now();
       const observation = await deps.verify(session.page, scenario, agent, directory);
+      result.screenshotReferences.push(...observation.screenshotReferences ?? []);
       endPhase();
       Object.assign(result, assessEvaluation(scenario, agent.terminationReason, result.beforeSnapshot, observation));
       // Invalid/partial arrays are not copied into reports as a complete snapshot.

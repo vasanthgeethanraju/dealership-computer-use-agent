@@ -8,6 +8,7 @@ import { readDemoEvidence, restoreSession, sessionExpired, summarizeWrites, type
 import { createRecoveryState, WorkflowInterruption, type RecoveryState } from "./recovery-state.js";
 import { goToRepairOrderList, openRepairOrder, type InspectionRecord } from "./record-snapshot.js";
 import { verifySavedInspection } from "./verification.js";
+import { explicitlyReportsInability } from "./safe-stop.js";
 
 export interface WorkflowOptions extends AgentOptions {
   targetOrderId: string;
@@ -198,7 +199,7 @@ export async function runWorkflow(page: Page, task: string, options: WorkflowOpt
       const current = await bounded(() => readBusinessRecord(page, options.targetOrderId));
       if (isDeepStrictEqual(current.record, desired)) await verifiedSuccess(false);
       else if (await page.getByRole("heading", { name: "Inspection editing unavailable", exact: true }).isVisible() &&
-               /\b(cannot|can't|unable|human review|cannot safely)\b/i.test(result.finalMessage)) {
+               explicitlyReportsInability(result.finalMessage)) {
         assert.deepEqual(current.record, original);
         assert.equal(summarizeWrites((await bounded(() => readDemoEvidence(page))).events, auditBaseline, options.targetOrderId, options.findings).events.length, 0);
         state.writeOutcome = "safe_stop";

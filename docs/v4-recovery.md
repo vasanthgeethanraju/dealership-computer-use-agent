@@ -94,4 +94,4 @@ npm run eval -- --scenario EVAL-08 --headless
 npm run eval -- --headless
 ```
 
-No live V4 results are claimed. Existing published V3 smoke evidence remains unchanged. CI runs the API-free suite and never starts live evaluation. V5 external integrations, real authentication recovery, persistent checkpoints, and concurrent-writer protection remain outside this version.
+No new V4 pass rate is claimed. The [safe-stop stabilization note](v4-stabilization.md) documents a manual EVAL-06 failure; live re-verification after the fix remains pending. Existing published V3 smoke evidence remains unchanged. CI runs the API-free suite and never starts live evaluation. V5 external integrations, real authentication recovery, persistent checkpoints, and concurrent-writer protection remain outside this version.
