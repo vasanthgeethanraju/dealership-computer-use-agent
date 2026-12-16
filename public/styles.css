@@ -44,3 +44,5 @@ thead { background: #f2f5f8; }
 td:last-child { white-space: nowrap; }
 #no-orders { margin: 1rem 0 0; }
 .demo-controls { margin-bottom: 1rem; }
+/* The layout simulation changes position only; accessible names retain their meaning. */
+.layout-variant .actions { justify-content: flex-end; margin: 0 0 1rem; }

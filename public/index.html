@@ -16,6 +16,11 @@
     </header>
 
     <main class="container">
+      <section id="session-expired-view" class="card" aria-labelledby="session-expired-heading" hidden>
+        <h2 id="session-expired-heading" tabindex="-1">Simulated session expired</h2>
+        <p>This is a local interruption simulation, not real authentication. Committed inspections are preserved; unsaved text may be discarded.</p>
+        <button id="restore-session" type="button">Restore Session</button>
+      </section>
       <section id="order-list-view" class="card" aria-labelledby="orders-heading">
         <h2 id="orders-heading" tabindex="-1">Repair orders</h2>
         <label for="order-search">Search repair orders</label>

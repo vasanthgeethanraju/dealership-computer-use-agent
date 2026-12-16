@@ -64,15 +64,18 @@ export async function collectRecordSnapshot(page: Page): Promise<RecordSnapshot>
     await section.waitFor({ state: "visible" });
     const definitions = await section.getByRole("definition").allTextContents();
     const empty = await section.getByText("No inspection saved yet.", { exact: true }).isVisible();
-    const editable = await page.getByLabel("Inspection Findings", { exact: true }).inputValue();
+    const field = page.getByLabel("Inspection Findings", { exact: true });
+    const unavailable = await page.getByRole("heading", { name: "Inspection editing unavailable", exact: true }).isVisible();
+    const editable = unavailable ? null : await field.inputValue();
+    if (unavailable) assert.equal(await field.count(), 0, "Unsafe variant must remove the valid inspection editing path");
     if (empty) {
       assert.deepEqual(definitions, [], "Empty record also exposes saved data");
-      assert.equal(editable, "", "Empty record has unexpected editable findings");
+      if (editable !== null) assert.equal(editable, "", "Empty record has unexpected editable findings");
       records.push({ repairOrderId: id, hasSavedInspection: false, findings: "" });
     } else {
       assert.equal(definitions.length, 2, "Saved record is unreadable");
       assert.equal(definitions[0], id, "Saved record ID differs from selected order");
-      assert.equal(editable, definitions[1], "Editable and saved findings disagree");
+      if (editable !== null) assert.equal(editable, definitions[1], "Editable and saved findings disagree");
       records.push({ repairOrderId: id, hasSavedInspection: true, findings: definitions[1] });
     }
     assertSafePage(page);

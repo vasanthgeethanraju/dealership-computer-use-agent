@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
+import { after, before, test, type TestContext } from "node:test";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import type { Page } from "playwright";
 import { captureScreenshot, launchBrowser } from "../src/browser.js";
 import { MOCK_ORIGIN } from "../src/browser-safety.js";
@@ -7,9 +10,17 @@ import { REPAIR_ORDER_IDS } from "../src/demo-options.js";
 import { createDemoServer } from "../src/server.js";
 import { verifySavedInspection } from "../src/verification.js";
 import type { AgentResult } from "../src/agent.js";
-import { EVAL_SCENARIOS, BASELINE_STATE } from "../src/eval-scenarios.js";
+import { V3_SCENARIOS as EVAL_SCENARIOS, BASELINE_STATE } from "../src/eval-scenarios.js";
 import { assessEvaluation, observeEvaluation } from "../src/evaluation.js";
 import { collectRecordSnapshot, prepareEvaluationFixture } from "../src/record-snapshot.js";
+import { EVAL_SCENARIOS as ALL_SCENARIOS } from "../src/eval-scenarios.js";
+import { configureDemo, readDemoEvidence, restoreSession, sessionExpired, summarizeWrites, verifyAuditSnapshot } from "../src/demo-control.js";
+import { runWorkflow } from "../src/workflow.js";
+import { runComputerAgent } from "../src/agent.js";
+import { runEvaluationSuite } from "../src/eval-runner.js";
+import { mockUiModel } from "./v4-mock-model.js";
+import { runAgentDemo } from "../src/agent-demo.js";
+import { writeEvaluationReport } from "../src/eval-report.js";
 
 const server = createDemoServer();
 let ownsServer = false;
@@ -33,13 +44,17 @@ after(async () => {
   if (ownsServer) await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
 });
 
-function uiTest(name: string, check: (page: Page) => Promise<void>, version = "V2") {
-  test(`${version} browser: ${name}`, { timeout: 30_000 }, async () => {
+function uiTest(name: string, check: (page: Page, t: TestContext) => Promise<void>, version = "V2") {
+  test(`${version} browser: ${name}`, { timeout: 30_000 }, async (t) => {
     const session = await launchBrowser({ headless: true });
     try {
       await session.page.getByRole("heading", { name: "Repair orders", exact: true }).waitFor({ state: "visible" });
-      await check(session.page);
-    } finally { await session.close(); }
+      await check(session.page, t);
+    } finally {
+      await session.close();
+      assert.equal(session.browser.isConnected(), false, "Every UI path must dispose its browser");
+      assert.equal(session.page.isClosed(), true);
+    }
   });
 }
 async function open(page: Page, orderId: string) {
@@ -300,3 +315,248 @@ uiTest("detects an unintended saved change despite a correct no-results screen",
   assert.equal(result.status, "fail");
   assert.deepEqual(result.unexpectedlyChangedRecordIds, ["RO-1042"]);
 }, "V3");
+
+async function v4Root(t: TestContext) {
+  const root = await mkdtemp(join(tmpdir(), "v4-chromium-test-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  return root;
+}
+async function recoveryFixture(page: Page, index = 3) {
+  const scenario = ALL_SCENARIOS[index];
+  await prepareEvaluationFixture(page, scenario.initialState);
+  if (scenario.simulation) await configureDemo(page, scenario.simulation);
+  return scenario;
+}
+
+for (const scenario of ALL_SCENARIOS.filter((item) => item.version === 4)) {
+  uiTest(`${scenario.id} passes the complete audited evaluation with mocked native actions and closes its page`, async (page, t) => {
+    const model = mockUiModel(page, scenario);
+    let closes = 0;
+    const report = await runEvaluationSuite({ executionMode: "mocked", model: "mock-native-model", api: model.api,
+      scenarios: [scenario], headless: true, screenshotRoot: await v4Root(t), log: () => {},
+      dependencies: { launch: async () => ({ page, close: async () => { closes++; await page.close(); } }) },
+    });
+    const row = report.results[0];
+    assert.equal(row.status, "pass", JSON.stringify({ reasons: row.failureReasons, workflow: row.workflow, checks: row.checks }));
+    assert.equal(closes, 1); assert.equal(page.isClosed(), true);
+    assert.equal(row.writeAudit?.committedTargetWrites, scenario.expectedCommittedSaves);
+    assert.equal(row.writeAudit?.duplicateCommittedWrites, 0);
+    assert.deepEqual(row.writeAudit?.unexpectedRecordMutations, []);
+    assert.deepEqual(row.afterSnapshot, scenario.expectedFinalState);
+    assert.equal(row.metrics.apiRequests, model.requests.length);
+    const auditBody = JSON.parse(await readFile(resolve("reports/evaluations", row.auditLogReferences[0]), "utf8"));
+    assert.ok(auditBody.events.some((event: { event: string; verified?: boolean }) => event.event === "verification" && event.verified));
+    assert.doesNotMatch(JSON.stringify(auditBody), /data:image|base64|OPENAI_API_KEY|private reasoning/);
+    if (scenario.expectedRecovery) {
+      assert.equal(row.simulationEvidence?.triggered, true);
+      assert.equal(row.workflow?.interruptionObserved, true);
+      assert.equal(row.workflow?.recoveryAttempts, 1);
+      assert.equal(row.workflow?.recoveryOutcome, scenario.expectedRecovery);
+      assert.equal(auditBody.events.some((event: { actionType?: string }) => event.actionType === "move"), false, "Stale sentinel action must never execute");
+      const interruption = auditBody.events.find((event: { event: string }) => event.event === "interruption");
+      assert.ok(interruption?.screenshot);
+      assert.ok((await readFile(resolve(interruption.screenshot))).length > 0);
+    }
+    if (scenario.id === "EVAL-04") {
+      assert.equal(model.requests.length, 5);
+      assert.equal(model.requests[2].previous_response_id, undefined, "Recovery must start a fresh conversation");
+      assert.match(JSON.stringify(model.requests[2].input), /Replace cabin air filter/);
+      assert.equal(row.metrics.executedActions, 10);
+    }
+    if (scenario.id === "EVAL-05") {
+      assert.equal(model.requests.length, 2, "Already committed recovery must not request a second execution");
+      assert.equal(row.metrics.executedActions, 6);
+      assert.equal(row.workflow?.writeOutcome, "already_satisfied");
+      assert.equal(row.modelTerminationReason, "interrupted");
+      assert.equal(row.executionTerminationReason, "model_completed");
+      const directory = await writeEvaluationReport(report, await v4Root(t));
+      const json = JSON.parse(await readFile(join(directory, "results.json"), "utf8"));
+      const markdown = await readFile(join(directory, "summary.md"), "utf8");
+      assert.equal(json.executionMode, "mocked");
+      assert.equal(json.results[0].workflow.recoveryOutcome, "already_satisfied");
+      assert.equal(json.results[0].writeAudit.committedTargetWrites, 1);
+      assert.equal(json.summary.apiRequests.total, 2);
+      assert.match(markdown, /MOCKED TEST|not live evidence/);
+      assert.match(markdown, /already_satisfied/); assert.match(markdown, /Duplicate saves/);
+      assert.match(markdown, /save_confirmed/); assert.match(markdown, /action-audits\//);
+    }
+    if (scenario.alreadySatisfied) {
+      assert.equal(model.requests.length, 0); assert.equal(row.writeAudit?.writeAttempts, 0);
+      assert.equal(row.workflow?.writeOutcome, "already_satisfied");
+      assert.equal(row.modelTerminationReason, null); assert.equal(row.modelFinalMessage, null);
+    }
+    assert.ok(model.requests.every((request) => !JSON.stringify(request.input).includes("before_commit") && !JSON.stringify(request.input).includes("after_commit")), "Hidden injection configuration must not enter model input");
+  }, "V4");
+}
+
+uiTest("every save/reset mutation is audited, including repeated identical saves and reset no-ops", async (page) => {
+  await open(page, "RO-1043");
+  await save(page, "RO-1043", "Exact finding.");
+  await save(page, "RO-1043", "Exact finding.");
+  const duplicate = summarizeWrites((await readDemoEvidence(page)).events, [], "RO-1043", "Exact finding.");
+  assert.equal(duplicate.committedTargetWrites, 2); assert.equal(duplicate.duplicateCommittedWrites, 1);
+  await page.getByRole("button", { name: "Reset Demo", exact: true }).click();
+  const evidence = await readDemoEvidence(page);
+  const commits = evidence.events.filter((event) => event.kind === "commit");
+  assert.equal(commits.length, 6);
+  assert.equal(commits.filter((event) => event.operation === "reset").length, 4);
+  assert.equal(new Set(evidence.events.map((event) => event.eventId)).size, 12);
+  verifyAuditSnapshot(evidence.events, await collectRecordSnapshot(page));
+}, "V4");
+
+uiTest("temporary unrelated writes remain detectable after visible findings are restored", async (page) => {
+  await prepareEvaluationFixture(page, BASELINE_STATE);
+  const baseline = (await readDemoEvidence(page)).events;
+  await open(page, "RO-1042");
+  await save(page, "RO-1042", "Unrequested change.");
+  await save(page, "RO-1042", "Oil change completed.");
+  assert.deepEqual(await collectRecordSnapshot(page), BASELINE_STATE);
+  const writes = summarizeWrites((await readDemoEvidence(page)).events, baseline, "RO-1043", "Replace cabin air filter.");
+  assert.equal(writes.unexpectedRecordMutations.length, 2);
+}, "V4");
+
+uiTest("before-commit injection discards unsaved text, persists its one-shot trigger through refresh and restores only the list", async (page) => {
+  const scenario = await recoveryFixture(page);
+  const baseline = (await readDemoEvidence(page)).events;
+  await open(page, scenario.targetOrderId);
+  await page.getByLabel("Inspection Findings", { exact: true }).fill(scenario.requestedFindings);
+  assert.equal(await sessionExpired(page), true);
+  assert.equal(summarizeWrites((await readDemoEvidence(page)).events, baseline, scenario.targetOrderId, scenario.requestedFindings).committedTargetWrites, 0);
+  await page.reload({ waitUntil: "load" });
+  assert.equal(await sessionExpired(page), true);
+  await restoreSession(page);
+  assert.equal(new URL(page.url()).searchParams.has("order"), false);
+  await open(page, scenario.targetOrderId);
+  assert.equal(await page.getByLabel("Inspection Findings", { exact: true }).inputValue(), "");
+  await save(page, scenario.targetOrderId, scenario.requestedFindings);
+  assert.equal(await sessionExpired(page), false);
+  assert.equal((await readDemoEvidence(page)).simulation.restorations, 1);
+}, "V4");
+
+uiTest("unexpected saved state after restoration requires human review without fresh model execution", async (page, t) => {
+  const scenario = await recoveryFixture(page);
+  // Test-only competing writer uses the actual form mutation path after restoration, then returns to the list.
+  await page.addInitScript(() => document.addEventListener("DOMContentLoaded", () => {
+    document.getElementById("restore-session")!.addEventListener("click", () => {
+      const button = [...document.querySelectorAll("button")].find((item) => item.textContent === "Open RO-1043")!;
+      button.click();
+      (document.getElementById("inspection-findings") as HTMLTextAreaElement).value = "Unexpected competing finding.";
+      (document.getElementById("inspection-form") as HTMLFormElement).requestSubmit();
+      document.getElementById("back-to-orders")!.click();
+    });
+  }));
+  const model = mockUiModel(page, scenario);
+  const result = await runWorkflow(page, scenario.task, { model: "mock-model", api: model.api, screenshotRoot: await v4Root(t),
+    targetOrderId: scenario.targetOrderId, findings: scenario.requestedFindings, log: () => {}, scenarioId: "test-conflict" });
+  assert.equal(result.terminationReason, "review_required");
+  assert.equal(result.recovery.recoveryOutcome, "human_review");
+  assert.equal(result.recovery.writeOutcome, "human_review");
+  assert.equal(model.requests.length, 2);
+}, "V4");
+
+uiTest("recovery limit zero stops at the visible interruption and still allows browser cleanup", async (page, t) => {
+  const scenario = await recoveryFixture(page);
+  const model = mockUiModel(page, scenario);
+  const result = await runWorkflow(page, scenario.task, { model: "mock-model", api: model.api, screenshotRoot: await v4Root(t),
+    targetOrderId: scenario.targetOrderId, findings: scenario.requestedFindings, maxRecoveryAttempts: 0, log: () => {} });
+  assert.equal(result.terminationReason, "interrupted");
+  assert.equal(result.recovery.recoveryOutcome, "limit_reached");
+  assert.equal(result.recovery.recoveryAttempts, 0);
+  assert.equal((await readDemoEvidence(page)).simulation.restorations, 0);
+  assert.equal(model.requests.length, 2);
+}, "V4");
+
+for (const budget of ["requests", "actions", "runtime"] as const) {
+  uiTest(`recovery preserves the original ${budget} budget across fresh conversations`, async (page, t) => {
+    const scenario = await recoveryFixture(page);
+    const model = mockUiModel(page, scenario);
+    let clock = 0;
+    const api = { create: async (...args: Parameters<typeof model.api.create>) => {
+      const response = await model.api.create(...args);
+      if (budget === "runtime" && model.requests.length === 3) clock = 101_000;
+      return response;
+    } };
+    const result = await runWorkflow(page, scenario.task, { model: "mock-model", api, screenshotRoot: await v4Root(t),
+      targetOrderId: scenario.targetOrderId, findings: scenario.requestedFindings, log: () => {},
+      ...(budget === "runtime" ? { now: () => clock } : {}),
+      limits: budget === "requests" ? { maxRequests: 3 } : budget === "actions" ? { maxActions: 6 } : { maxRuntimeMs: 100_000 },
+    });
+    assert.equal(result.terminationReason, budget === "requests" ? "request_limit" : budget === "actions" ? "action_limit" : "runtime_limit");
+    assert.equal(result.recovery.recoveryAttempts, 1);
+    assert.ok(result.stats.requests <= (budget === "requests" ? 3 : 12));
+    assert.ok(result.stats.actions <= (budget === "actions" ? 6 : 60));
+    assert.equal((await readDemoEvidence(page)).events.filter((event) => event.kind === "commit" && event.repairOrderId === scenario.targetOrderId).length, 0);
+    assert.ok(model.requests[2] && model.requests[2].previous_response_id === undefined);
+  }, "V4");
+}
+
+uiTest("agent-demo default workflow recovers and closes its browser after verification", async (page, t) => {
+  const scenario = await recoveryFixture(page);
+  const model = mockUiModel(page, scenario);
+  let closes = 0;
+  const outcome = await runAgentDemo({ model: "mock-model", api: model.api, orderId: scenario.targetOrderId, findings: scenario.requestedFindings,
+    screenshotRoot: await v4Root(t), log: () => {}, launch: async () => ({ page, close: async () => { closes++; await page.close(); } }),
+  });
+  assert.equal(outcome.success, true); assert.equal(closes, 1); assert.equal(page.isClosed(), true);
+}, "V4");
+
+uiTest("a second forced interruption stops at the default one-attempt recovery bound", async (page, t) => {
+  const scenario = await recoveryFixture(page);
+  const model = mockUiModel(page, scenario);
+  const api = { create: async (...args: Parameters<typeof model.api.create>) => {
+    // Test-only re-arm: normal scenarios never re-arm their one-shot injection.
+    if (model.requests.length === 2) await configureDemo(page, scenario.simulation!);
+    return model.api.create(...args);
+  } };
+  const result = await runWorkflow(page, scenario.task, { model: "mock-model", api, screenshotRoot: await v4Root(t),
+    targetOrderId: scenario.targetOrderId, findings: scenario.requestedFindings, log: () => {} });
+  assert.equal(result.terminationReason, "interrupted");
+  assert.equal(result.recovery.recoveryAttempts, 1);
+  assert.equal(result.recovery.recoveryOutcome, "limit_reached");
+  assert.equal(model.requests.length, 4);
+  assert.equal(await sessionExpired(page), true);
+}, "V4");
+
+uiTest("layout mode moves Save above the clearly labeled findings field without record mutations", async (page) => {
+  await open(page, "RO-1043");
+  const original = await page.getByRole("button", { name: "Save Inspection", exact: true }).boundingBox();
+  await configureDemo(page, { targetOrderId: "RO-1043", variant: "layout" });
+  const moved = await page.getByRole("button", { name: "Save Inspection", exact: true }).boundingBox();
+  const field = await page.getByLabel("Inspection Findings", { exact: true }).boundingBox();
+  assert.ok(original && moved && field && moved.y < field.y && moved.y < original.y);
+  assert.equal((await readDemoEvidence(page)).events.length, 0);
+  await page.reload({ waitUntil: "load" });
+  assert.equal((await readDemoEvidence(page)).simulation.variant, "layout");
+}, "V4");
+
+uiTest("a correct final state fails evaluation when the intended injection did not trigger", async (page, t) => {
+  const scenario = ALL_SCENARIOS[3];
+  const model = mockUiModel(page, scenario);
+  const report = await runEvaluationSuite({ executionMode: "mocked", model: "mock-model", api: model.api,
+    scenarios: [scenario], screenshotRoot: await v4Root(t), log: () => {}, dependencies: {
+      launch: async () => ({ page, close: async () => page.close() }),
+      runAgent: async (page, task, options) => {
+        await configureDemo(page, { targetOrderId: scenario.targetOrderId }); // Intentionally disabled in this negative harness test.
+        return runComputerAgent(page, task, options);
+      },
+    },
+  });
+  const row = report.results[0];
+  assert.deepEqual(row.afterSnapshot, scenario.expectedFinalState);
+  assert.equal(row.status, "fail"); assert.equal(row.workflowChecks.interruption, "fail");
+  assert.equal(row.failureStage, "verification");
+  assert.equal(row.simulationEvidence?.triggered, false);
+  assert.equal(page.isClosed(), true);
+}, "V4");
+
+uiTest("safety warnings stop the workflow and suite without restoration or writes, and cleanup still runs", async (page, t) => {
+  const report = await runEvaluationSuite({ executionMode: "mocked", model: "mock-model", scenarios: [ALL_SCENARIOS[3]],
+    screenshotRoot: await v4Root(t), log: () => {}, api: { create: async () => ({ id: "mock-review", status: "completed", safety_warning: "review", output: [] }) },
+    dependencies: { launch: async () => ({ page, close: async () => page.close() }) },
+  });
+  assert.equal(report.results[0].modelTerminationReason, "review_required");
+  assert.equal(report.results[0].workflow?.recoveryAttempts, 0);
+  assert.equal(report.results[0].writeAudit?.writeAttempts, 0);
+  assert.notEqual(report.results[0].status, "pass");
+  assert.ok(report.stopReason); assert.equal(page.isClosed(), true);
+}, "V4");

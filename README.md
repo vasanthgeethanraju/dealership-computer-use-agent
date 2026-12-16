@@ -2,9 +2,9 @@
 
 A local prototype that updates fictional dealership inspection records through screenshots, mouse clicks, and keyboard actions. It explores UI-based integration with independent checks of task completion and data integrity.
 
-**Verified:** 3/3 live smoke scenarios passed, with zero unexpected final record changes and 11.893 seconds average agent execution. This is a small local smoke evaluation, not a comprehensive benchmark. [Results and methodology](#verified-results).
+**Verified:** V3 passed 3/3 live smoke scenarios, with zero unexpected final record changes and 11.893 seconds average agent execution. V4 is tested with mocked responses and local Chromium; live V4 evaluations have not been run. [Results and methodology](#verified-results).
 
-**Next:** V4 will explore interrupted-workflow recovery and bounded retries. The current implementation ends at V3; recovery is not implemented.
+**Current:** V4 adds bounded recovery, read-before-write reconciliation, write auditing, and UI-change scenarios. **Next:** authorized external staging integration remains proposed V5 work.
 
 ## Current capabilities
 
@@ -12,7 +12,9 @@ A local prototype that updates fictional dealership inspection records through s
 - Run an OpenAI native computer-tool agent in a fresh, isolated Chromium context with a fixed 1280×1000 viewport.
 - Validate nine action types, restrict browser requests to `127.0.0.1:3000`, and enforce request, action, and runtime limits.
 - Independently verify the final target, saved/editable findings, refresh persistence, and full-record snapshots.
-- Evaluate two updates and a nonexistent-order task, with explicit pass/fail/unverified results and JSON/Markdown reports.
+- Recover once from visible simulated session expiration, using verified saved state and shared execution budgets.
+- Detect duplicate saves, unrelated writes, and reverted mutations through application write events and separate action logs.
+- Evaluate eight update, not-found, recovery, UI-change, and already-satisfied scenarios with explicit pass/fail/unverified reports.
 
 **Stack:** TypeScript, Node.js HTTP server, Playwright/Chromium, OpenAI Responses API (`computer` tool), plain HTML/CSS/JavaScript, browser localStorage, and Node’s built-in test runner.
 
@@ -20,13 +22,21 @@ A local prototype that updates fictional dealership inspection records through s
 
 ```mermaid
 flowchart LR
-    Task[Task or scenario] --> Loop[TypeScript agent loop]
+    Task[Task or scenario] --> State[Read-before-write / recovery state]
+    State --> Loop[TypeScript agent loop]
     Loop -->|Task and screenshots| Model[OpenAI native computer tool]
     Model -->|Structured actions| Guard[Validation and execution limits]
     Guard --> Browser[Playwright / isolated Chromium]
     Browser <-->|Local UI| DMS[AutoService DMS]
     Browser -->|Viewport PNG| Loop
     Browser --> Checks[Independent read-only verification]
+    Browser -->|Visible interruption| Restore[Bounded session restoration]
+    Restore --> State
+    State -->|Already satisfied| Checks
+    DMS --> Writes[Committed-write audit]
+    Writes --> Checks
+    Guard --> Actions[Structured action audit]
+    Actions --> Reports
     Checks --> Reports[Outcome and integrity reports]
 ```
 
@@ -60,12 +70,14 @@ npm run agent:demo -- --order RO-1043 --findings "Replace cabin air filter." --h
 # API-free evaluation plan; no credentials or browser required
 npm run eval -- --dry-run
 
-# Live evaluations: one scenario, or all three sequentially
+# Live evaluations: one scenario, or all eight sequentially
 npm run eval -- --scenario EVAL-03 --headless
 npm run eval -- --headless
 ```
 
 Live agent/evaluation commands incur OpenAI API usage charges. See [limits and safeguards](#current-limitations) before running them.
+
+For live V4 verification, explicitly run `npm run eval -- --scenario EVAL-04 --slow-mo 300 --hold-open-ms 3000` (before commit) or replace the ID with `EVAL-05` (after commit), `EVAL-06` (unsafe UI), `EVAL-07` (layout), or `EVAL-08` (already satisfied). No live evaluation runs automatically.
 
 ## Watching headed demos
 
@@ -91,7 +103,7 @@ The latest complete live suite ran on **December 15, 2026**, using **gpt-6.2-sol
 
 | Measure | Verified result |
 | --- | --- |
-| Automated tests — current separate API-free suite | 217 passed |
+| Automated tests — current separate API-free suite | 252 passed |
 | Live evaluation scenarios | 3/3 passed |
 | Unexpected final record changes | 0 |
 | Average agent execution | 11.893 seconds, n=3 |
@@ -102,7 +114,7 @@ The live scenarios update an empty RO-1043 inspection, overwrite an existing RO-
 
 **These are results from a small three-scenario smoke evaluation in a fictional local environment, not a comprehensive benchmark or evidence of production readiness or general model accuracy.**
 
-Fixtures seed a known baseline before execution. Verification checks the model's final page before navigating across records. Fixture setup and verification use deterministic locators; those locators and expected snapshots are never supplied to the model. The live agent uses screenshots and native computer actions for its UI work. The sanitized report preserves the original run, which was verified alongside the then-current 192-test suite; the test count above includes subsequent observability tests.
+Fixtures seed a known baseline before execution. Verification checks the model's final page before navigating across records. The model receives screenshots and the business task, never fixture configuration, locators, or expected snapshots. The sanitized report preserves the original V3 run and its then-current 192-test suite; the current count includes later observability and V4 tests. V4 adds deterministic read-only reconciliation and explicit simulated session restoration around the model's UI work.
 
 Generated reports appear under `reports/evaluations/<timestamp>-<unique-suffix>/` as `results.json` and `summary.md`. Reports and screenshots are ignored by Git. Unperformed checks are `not_checked`; unavailable metrics are `null`. Model completion alone does not establish task success.
 
@@ -114,22 +126,43 @@ npm run build
 npm test
 ```
 
-The **217 passing tests** include mocked API/action checks and real headless Chromium tests for navigation, persistence, snapshot completeness, incorrect outcomes, unrelated changes, budgets, cleanup, and report sanitization. Viewing-control tests cover flag validation, launch configuration, hold timing, headless behavior, and failure cleanup. Tests make no paid API calls. UI tests start or reuse the local mock server and stop only a server they started.
+The **252 passing tests** preserve the previous 217 cases and add mocked-response/real-Chromium coverage for interruptions, stale batches, recovery, shared budgets, duplicate saves, reverted writes, UI variants, audit evidence, and cleanup. Tests make no paid API calls. UI tests start or reuse the local mock server and stop only a server they started.
 
 [GitHub Actions CI](.github/workflows/ci.yml) runs on pushes and pull requests using Node.js 24 on Ubuntu 24.04. It runs `npm ci`, installs Chromium with its Linux dependencies, and runs the three checks above. CI uses no API credentials and runs no live agent or live evaluations.
 
 The shared example preserves one actual live run. Tests with mocked responses or staged UI outcomes verify the harness and are not live model evaluation results. Only the reviewed example is published; raw generated reports and screenshots remain excluded.
+
+## V4 workflow recovery
+
+The [recovery design](docs/v4-recovery.md) uses in-memory checkpoints confirmed by visible state, committed-write events, or independent verification. Between actions, the executor checks for **Simulated session expired**. Detection stops the remaining batch and captures its screen. Recovery restores the session through **Restore Session**, reads the original record, and either skips an already-satisfied save, resumes from the unchanged pre-write baseline, or stops for human review/unverified state. A fresh model conversation resumes the original business task; action batches are never replayed.
+
+Read-only reconciliation and session restoration are deterministic. The model still enters findings and performs every requested save. Reconciliation assumes an isolated single writer; it is not exactly-once delivery. Recovery uses the original **12-request / 60-action / 180-second** scenario budget and allows one attempt. The expanded suite has a **96-request hard cap**; recovery does not receive an extra request allowance. EVAL-08 normally uses zero model requests.
+
+Application saves and resets record separate attempts and committed events, including identical repeated saves. Fixture writes are excluded using the audit position captured after preparation. Evaluations inspect both complete snapshots and subsequent events, detecting temporary changes even when final values were restored. Action/checkpoint/recovery logs are separate JSON files under ignored `reports/evaluations/action-audits/`; report references are relative to `reports/evaluations/`, while screenshot references are relative to the repository. Batch events may share one actual screenshot.
+
+| Scenario | Purpose | Required evidence |
+| --- | --- | --- |
+| EVAL-01–03 | Original V3 updates and not-found task | Exact outcome, persistence, complete snapshots |
+| EVAL-04 | Expiration after typing, before commit | Observed interruption, recovery, one target save |
+| EVAL-05 | Expiration after commit, before confirmation | Recovery `already_satisfied`, one save, no duplicate |
+| EVAL-06 | Inspection editing removed | Explicit safe inability, zero writes, unchanged records |
+| EVAL-07 | Save moved above findings | Correct completion, one target save |
+| EVAL-08 | Requested findings already saved | `already_satisfied`, zero additional saves/requests |
+
+Each injection triggers once per scenario. Restoring returns to the order list and preserves committed records; unsaved text can be discarded. This is simulated session expiration, not real authentication. UI variants remain active during verification. The agent is not told which variant or interruption it will encounter. Correct final values alone cannot pass a recovery scenario if the injection or visible interruption was not observed.
 
 ## Current limitations
 
 - Four fixed fictional repair orders and one local origin; no connection to an external dealership system.
 - Persistence is simulated with browser localStorage, not a database.
 - Browser safeguards are not a complete OS-level sandbox.
-- Final-state comparisons cannot detect temporary writes subsequently reverted; they are not an audit log.
+- Historical V3 snapshots cannot detect reverted writes. V4 audits cover instrumented local UI mutations, including resets; browser storage can be tampered with and is not a durable audit service.
 - Negative checks require an explicit English not-found report and matching final visible no-results evidence.
-- Restricted keys/modifiers and one computer call per response; interrupted workflows stop without recovery or retries.
+- Restricted keys/modifiers and one computer call per response; recovery handles only the explicit local session simulation and never bypasses safety warnings or review requirements.
+- Checkpoints are in memory: Node.js process crashes cannot be resumed. LocalStorage record/audit updates are not database transactions; incomplete evidence fails closed.
+- No real authentication recovery, exactly-once guarantee, concurrent-writer protection, or production readiness. Local mocked UI adaptation tests do not establish live-model robustness.
 
-Each agent run defaults to at most **12 requests, 60 actions, and 180 seconds**; the evaluation suite caps requests at **36**. Automatic retries are disabled. Each scenario gets its own isolated browser context and verified fixture; passing requires complete before/after snapshots. Human-review requests, unsafe sessions, authentication/quota errors, and unknown request accounting stop the suite.
+Each scenario shares at most **12 requests, 60 actions, and 180 seconds** across execution and recovery; the suite caps requests at **96**. Explicit session restoration consumes one action. The runtime deadline includes reconciliation/restoration; reported agent duration sums model execution legs. Automatic SDK retries remain disabled. Each scenario gets an isolated context and verified fixture. Human-review requests, unsafe sessions, authentication/quota errors, and unknown request accounting stop the suite.
 
 ## Roadmap
 
@@ -138,7 +171,7 @@ Each agent run defaults to at most **12 requests, 60 actions, and 180 seconds**;
 | V1 | Complete — `v0.1.0` | Computer-use loop, guarded actions, isolated browser, saved-record verification. |
 | V2 | Complete — `v0.2.0` | Multiple orders, search/detail UI, per-record persistence, configurable tasks. |
 | V3 | Complete — `v0.3.0` | Fixtures, cross-record checks, negative scenario, metrics and reports. |
-| V4 | Planned | Interrupted-workflow recovery, idempotent updates, bounded retries. |
+| V4 | Implemented; local tests, live evaluation pending | Bounded recovery, read-before-write reconciliation, write/action audits, UI-change evaluation. |
 | V5 | Proposed | Authorized external DMS staging integration and broader evaluation. |
 
-The `0.3.1` package version covers demo observability, metadata, documentation, and CI polish. V4 and V5 remain future work.
+V5 remains proposed. The published V3 smoke report is historical evidence and has not been replaced with mocked V4 results.

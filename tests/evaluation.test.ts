@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import type { AgentResult } from "../src/agent.js";
-import { EVAL_SCENARIOS, BASELINE_STATE, type EvalScenario } from "../src/eval-scenarios.js";
+import { V3_SCENARIOS as EVAL_SCENARIOS, BASELINE_STATE, type EvalScenario } from "../src/eval-scenarios.js";
 import { assessEvaluation, emptyEvaluationResult, explicitlyReportsNotFound, unchecked, type VerificationObservation } from "../src/evaluation.js";
 import { parseEvaluationArgs, runEvaluationCli, runEvaluationSuite, type SuiteOptions } from "../src/eval-runner.js";
 import { renderEvaluationSummary, sanitizeReportText, summarizeEvaluations, writeEvaluationReport, type EvaluationSuiteReport } from "../src/eval-report.js";
@@ -141,7 +141,7 @@ async function mockSnapshotPage(ids = [...BASELINE_STATE.map((record) => record.
   const f = await mockBrowser();
   let current: string | null = null;
   const navigation: string[] = [];
-  const visible = { waitFor: async () => {} };
+  const visible = { waitFor: async () => {}, isVisible: async () => false };
   const selected = () => BASELINE_STATE.find((record) => record.repairOrderId === current)!;
   Object.assign(f.rawPage, {
     goto: async () => { current = null; f.setUrl("http://127.0.0.1:3000/"); return { ok: () => true }; },
@@ -189,7 +189,7 @@ async function runnerFixture(t: TestContext) {
   const budgets: number[] = [];
   const launchOptions: BrowserLaunchOptions[] = [];
   const options: SuiteOptions = {
-    model: "mock-native-model", executionMode: "mocked", screenshotRoot, log: () => {}, api: { create: async () => { throw new Error("No real API in tests"); } },
+    model: "mock-native-model", executionMode: "mocked", scenarios: EVAL_SCENARIOS, screenshotRoot, log: () => {}, api: { create: async () => { throw new Error("No real API in tests"); } },
     dependencies: {
       launch: async (options) => { launches++; launchOptions.push(options); const browser = await mockBrowser(); return { page: browser.page, close: async () => { closes++; await browser.page.close(); } }; },
       setup: async () => clone(BASELINE_STATE),
@@ -309,9 +309,9 @@ test("V3 injected executions cannot be labeled live", async (t) => {
 });
 
 test("V3 CLI selects scenarios and validates all arguments", () => {
-  assert.equal(parseEvaluationArgs([]).scenarios.length, 3);
+  assert.equal(parseEvaluationArgs([]).scenarios.length, 8);
   assert.deepEqual(parseEvaluationArgs(["--scenario", "EVAL-03", "--headless", "--dry-run"]).scenarios.map((s) => s.id), ["EVAL-03"]);
-  for (const args of [["--scenario"], ["--scenario", "RO-9999"], ["--scenario", "EVAL-04"], ["--unknown"], ["--headless", "--headless"], ["--scenario", "EVAL-01", "--scenario", "EVAL-02"]]) {
+  for (const args of [["--scenario"], ["--scenario", "RO-9999"], ["--scenario", "EVAL-09"], ["--unknown"], ["--headless", "--headless"], ["--scenario", "EVAL-01", "--scenario", "EVAL-02"]]) {
     assert.throws(() => parseEvaluationArgs(args));
   }
 });
@@ -323,7 +323,7 @@ test("V3 dry-run loads no credentials, creates no API client, launches no suite 
     log: (line) => logs.push(line),
   });
   assert.equal(outcome.exitCode, 0); assert.equal(calls, 0); assert.equal(outcome.reportDirectory, null);
-  assert.match(logs.join("\n"), /RO-9999/); assert.match(logs.join("\n"), /36/);
+  assert.match(logs.join("\n"), /RO-9999/); assert.match(logs.join("\n"), /96/);
 });
 
 function reportFor(results: EvaluationSuiteReport["results"], ids = results.map((row) => row.scenarioId)): EvaluationSuiteReport {

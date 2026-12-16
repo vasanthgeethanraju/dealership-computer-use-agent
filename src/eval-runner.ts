@@ -4,7 +4,7 @@ import { basename, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Page } from "playwright";
 import { createComputerApi, loadAgentConfig } from "./agent-config.js";
-import { DEFAULT_AGENT_LIMITS, runComputerAgent, saveAgentScreenshot, type ComputerApi } from "./agent.js";
+import { DEFAULT_AGENT_LIMITS, runComputerAgent, saveAgentScreenshot, type AgentResult, type ComputerApi } from "./agent.js";
 import { captureScreenshot, launchBrowser } from "./browser.js";
 import { assertSafePage } from "./browser-safety.js";
 import { EVAL_SCENARIOS, type EvalScenario } from "./eval-scenarios.js";
@@ -12,8 +12,13 @@ import { assessEvaluation, emptyEvaluationResult, observeEvaluation, type Evalua
 import { sanitizeReportText, writeEvaluationReport, type EvaluationSuiteReport } from "./eval-report.js";
 import { prepareEvaluationFixture, validateSnapshot } from "./record-snapshot.js";
 import { parseBrowserArgs, resolveBrowserOptions, type BrowserLaunchOptions } from "./browser-options.js";
+import { ActionAudit } from "./action-audit.js";
+import { configureDemo, readDemoEvidence, summarizeWrites, verifyAuditSnapshot, type WriteEvent } from "./demo-control.js";
+import { runWorkflow } from "./workflow.js";
+import { assessWorkflowEvidence } from "./eval-workflow.js";
+import { confirmCheckpoint } from "./recovery-state.js";
 
-export const SUITE_REQUEST_BUDGET = 36;
+export const SUITE_REQUEST_BUDGET = 96; // Eight scenarios × the original shared 12-request scenario limit.
 type Session = { page: Page; close(): Promise<void> };
 interface EvaluationDependencies {
   launch(options: BrowserLaunchOptions): Promise<Session>;
@@ -45,6 +50,10 @@ async function runScenario(scenario: EvalScenario, options: SuiteOptions, remain
   let session: Session | undefined;
   let directory = "";
   let accountingKnown = false;
+  // Legacy dependency-injected unit harnesses may omit workflow evidence; live runs never may.
+  const audited = !options.dependencies || scenario.version === 4;
+  const audit = audited ? new ActionAudit(scenario.id) : undefined;
+  let auditBaseline: WriteEvent[] = [];
   const endPhase = () => { result.durationsMs[stage] = performance.now() - phaseStart; };
   try {
     const expectedBefore = validateSnapshot(scenario.initialState);
@@ -56,7 +65,7 @@ async function runScenario(scenario: EvalScenario, options: SuiteOptions, remain
       });
       assert.deepEqual(expectedAfter.filter((record) => record.repairOrderId !== scenario.targetOrderId), expectedBefore.filter((record) => record.repairOrderId !== scenario.targetOrderId));
     } else {
-      assert.ok(!expectedBefore.some((record) => record.repairOrderId === scenario.targetOrderId));
+      if (scenario.expectedOutcome === "not_found") assert.ok(!expectedBefore.some((record) => record.repairOrderId === scenario.targetOrderId));
       assert.deepEqual(expectedAfter, expectedBefore);
     }
     session = await deps.launch(resolveBrowserOptions(options));
@@ -66,19 +75,36 @@ async function runScenario(scenario: EvalScenario, options: SuiteOptions, remain
     result.screenshotDirectory = `screenshots/${basename(directory)}`;
     result.beforeSnapshot = validateSnapshot(await deps.setup(session.page, scenario.initialState));
     assert.deepEqual(result.beforeSnapshot, expectedBefore, "Fixture mismatch");
+    if (scenario.simulation) await configureDemo(session.page, scenario.simulation);
+    if (audited) {
+      auditBaseline = (await readDemoEvidence(session.page)).events;
+      verifyAuditSnapshot(auditBaseline, result.beforeSnapshot);
+    }
     assertSafePage(session.page);
     await saveAgentScreenshot(directory, "fixture-before.png", await captureScreenshot(session.page));
     result.checks.fixture = "pass";
     endPhase();
 
     stage = "agent"; phaseStart = performance.now();
-    const agent = await deps.runAgent(session.page, scenario.task, {
+    const agentOptions = {
       model: options.model, api: options.api, screenshotRoot: directory, log: options.log,
       limits: { ...DEFAULT_AGENT_LIMITS, maxRequests: Math.min(DEFAULT_AGENT_LIMITS.maxRequests, remainingRequests) },
-    });
+    };
+    let agent: AgentResult;
+    if (audited) {
+      const workflow = await runWorkflow(session.page, scenario.task, { ...agentOptions, audit,
+        targetOrderId: scenario.targetOrderId, findings: scenario.requestedFindings, scenarioId: scenario.id,
+        baseline: expectedBefore.find((record) => record.repairOrderId === scenario.targetOrderId), executeAgent: deps.runAgent,
+      });
+      agent = workflow;
+      result.workflow = workflow.recovery;
+      if (workflow.auditLogReference) result.auditLogReferences.push(workflow.auditLogReference);
+    } else agent = await deps.runAgent(session.page, scenario.task, agentOptions);
     endPhase();
-    result.modelTerminationReason = agent.terminationReason;
-    result.modelFinalMessage = sanitizeReportText(agent.finalMessage);
+    result.executionTerminationReason = agent.terminationReason;
+    result.modelTerminationReason = agent.modelTerminationReason === undefined ? agent.terminationReason : agent.modelTerminationReason;
+    const modelMessage = agent.modelFinalMessage === undefined ? agent.finalMessage : agent.modelFinalMessage;
+    result.modelFinalMessage = modelMessage === null ? null : sanitizeReportText(modelMessage);
     const { stats } = agent;
     assert.ok(Number.isSafeInteger(stats.requests) && stats.requests >= 0 && stats.requests <= Math.min(12, remainingRequests), "Invalid request accounting");
     assert.ok(Number.isSafeInteger(stats.actions) && stats.actions >= 0 && stats.actions <= 60, "Invalid action accounting");
@@ -113,6 +139,19 @@ async function runScenario(scenario: EvalScenario, options: SuiteOptions, remain
       result.failureStage = result.status === "pass" ? null : "verification";
       if (observation.unsafe) result.stopSuiteReason = "Suite stopped because the browser session became unsafe during verification.";
     }
+    if (audited) {
+      const evidence = await readDemoEvidence(session.page);
+      result.simulationEvidence = evidence.simulation;
+      result.writeAudit = summarizeWrites(evidence.events, auditBaseline, scenario.targetOrderId, scenario.requestedFindings);
+      if (result.afterSnapshot) verifyAuditSnapshot(evidence.events, result.afterSnapshot);
+      if (result.persistenceSnapshot) verifyAuditSnapshot(evidence.events, result.persistenceSnapshot);
+      assessWorkflowEvidence(scenario, result);
+      if (result.status !== "pass" && result.failureStage === null) result.failureStage = "verification";
+      if (result.status === "pass" && result.workflow) {
+        if (result.workflow.writeOutcome === "not_checked") result.workflow.writeOutcome = "no_write";
+        confirmCheckpoint(result.workflow, "final_outcome_verified", "verification", (entry) => audit?.record({ event: "checkpoint", checkpoint: entry.checkpoint }));
+      }
+    }
   } catch {
     endPhase();
     result.status = "unverified";
@@ -129,6 +168,11 @@ async function runScenario(scenario: EvalScenario, options: SuiteOptions, remain
       catch { result.stopSuiteReason = "Suite stopped because the browser session is unsafe; no post-agent navigation was attempted."; }
     }
   } finally {
+    if (audit) {
+      audit.record({ event: "verification", verified: result.status === "pass" });
+      try { const reference = await audit.save(); if (!result.auditLogReferences.includes(reference)) result.auditLogReferences.push(reference); }
+      catch { result.status = "unverified"; result.failureReasons.push("Action audit log could not be saved."); result.stopSuiteReason = "Suite stopped after audit IO failure."; }
+    }
     const cleanupStarted = performance.now();
     if (session) {
       try { await session.close(); }
@@ -153,7 +197,7 @@ export async function runEvaluationSuite(options: SuiteOptions): Promise<Evaluat
   const scenarios = options.scenarios ?? EVAL_SCENARIOS;
   assert.equal(new Set(scenarios.map((scenario) => scenario.id)).size, scenarios.length, "Scenario IDs must be unique");
   const budget = options.suiteRequestBudget ?? SUITE_REQUEST_BUDGET;
-  assert.ok(Number.isSafeInteger(budget) && budget > 0 && budget <= SUITE_REQUEST_BUDGET, "Suite request budget must be 1–36");
+  assert.ok(Number.isSafeInteger(budget) && budget > 0 && budget <= SUITE_REQUEST_BUDGET, "Suite request budget must be 1–96");
   const report: EvaluationSuiteReport = { schemaVersion: 1, executionMode: options.executionMode, model: options.model,
     startedAt: new Date().toISOString(), finishedAt: "", timezone: "America/Los_Angeles",
     requestedScenarioIds: scenarios.map((scenario) => scenario.id), suiteRequestBudget: budget, stopReason: null, reportingDurationMs: null, results: [],
@@ -180,7 +224,7 @@ export async function runEvaluationSuite(options: SuiteOptions): Promise<Evaluat
 export function parseEvaluationArgs(args: string[]) {
   const { values, switches, browserOptions } = parseBrowserArgs(args, { valueFlags: ["--scenario"], switchFlags: ["--dry-run"] });
   const scenarioId = values.get("--scenario");
-  if (scenarioId !== undefined && !EVAL_SCENARIOS.some((scenario) => scenario.id === scenarioId)) throw new Error("--scenario requires EVAL-01, EVAL-02, or EVAL-03.");
+  if (scenarioId !== undefined && !EVAL_SCENARIOS.some((scenario) => scenario.id === scenarioId)) throw new Error("--scenario requires EVAL-01 through EVAL-08.");
   return { scenarios: scenarioId ? EVAL_SCENARIOS.filter((scenario) => scenario.id === scenarioId) : EVAL_SCENARIOS, ...browserOptions, dryRun: switches.has("--dry-run") };
 }
 

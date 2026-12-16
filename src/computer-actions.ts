@@ -175,6 +175,8 @@ export interface ActionExecutionOptions {
   signal?: AbortSignal;
   check?: () => void;
   onActionExecuted?: () => void;
+  observe?: () => Promise<void>;
+  onActionStatus?: (type: ComputerAction["type"], status: "attempted" | "completed" | "failed") => void;
 }
 
 async function dispatch(page: Page, action: ComputerAction, guard: () => void): Promise<void> {
@@ -254,8 +256,15 @@ export async function executeActions(page: Page, input: unknown, options: Action
   guard();
   for (const action of actions) {
     guard();
-    await dispatch(page, action, guard);
+    if (options.observe) await options.observe();
+    guard();
+    options.onActionStatus?.(action.type, "attempted");
+    try { await dispatch(page, action, guard); }
+    catch (error) { options.onActionStatus?.(action.type, "failed"); throw error; }
     options.onActionExecuted?.();
+    options.onActionStatus?.(action.type, "completed");
+    guard();
+    if (options.observe) await options.observe();
     guard();
   }
   guard();

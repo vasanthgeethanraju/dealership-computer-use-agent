@@ -1,5 +1,5 @@
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ResponseCreateParamsNonStreaming, ResponseInput, ResponseComputerToolCallOutputScreenshot } from "openai/resources/responses/responses";
 import type { Page } from "playwright";
@@ -7,6 +7,8 @@ import { captureScreenshot } from "./browser.js";
 import { assertSafePage } from "./browser-safety.js";
 import { executeActions, validateActions, type ComputerAction } from "./computer-actions.js";
 import { classifyApiFailure, describeApiError, type ApiFailureKind } from "./agent-config.js";
+import { WorkflowInterruption } from "./recovery-state.js";
+import type { ActionAudit } from "./action-audit.js";
 
 export interface ComputerApi {
   create(request: ResponseCreateParamsNonStreaming, options: {
@@ -20,9 +22,12 @@ export const DEFAULT_AGENT_LIMITS = {
 };
 export type AgentLimits = typeof DEFAULT_AGENT_LIMITS;
 export type TerminationReason = "model_completed" | "request_limit" | "action_limit" |
-  "runtime_limit" | "cancelled" | "review_required" | "invalid_response" | "api_error" | "execution_error";
+  "runtime_limit" | "cancelled" | "review_required" | "invalid_response" | "api_error" | "execution_error" | "interrupted";
 export interface AgentResult {
   terminationReason: TerminationReason;
+  /** Actual model leg outcome; orchestration may finish through reconciliation without another model leg. */
+  modelTerminationReason?: TerminationReason | null;
+  modelFinalMessage?: string | null;
   message: string;
   finalMessage: string;
   screenshotDirectory: string;
@@ -42,6 +47,31 @@ export interface AgentOptions {
   screenshotRoot?: string;
   /** Monotonic clock override for deterministic tests. */
   now?: () => number;
+  budget?: ExecutionBudget;
+  observe?: () => Promise<void>;
+  audit?: ActionAudit;
+}
+
+export interface ExecutionBudget {
+  limits: AgentLimits;
+  now: () => number;
+  startedAt: number;
+  stats: AgentResult["stats"];
+}
+
+function resolveLimits(input?: Partial<AgentLimits>): AgentLimits {
+  const limits = { ...DEFAULT_AGENT_LIMITS, ...input };
+  for (const value of Object.values(limits)) {
+    if (!Number.isSafeInteger(value) || value <= 0) throw new Error("Agent limits must be positive safe integers.");
+  }
+  if (limits.maxRuntimeMs > 2_147_483_647 || limits.apiTimeoutMs > 2_147_483_647) throw new Error("Runtime and request timeout must fit a Node.js timer.");
+  return limits;
+}
+
+export function createExecutionBudget(input?: Partial<AgentLimits>, now = () => performance.now()): ExecutionBudget {
+  return { limits: resolveLimits(input), now, startedAt: now(), stats: {
+    requests: 0, actions: 0, screenshotFeedback: 0, elapsedMs: 0, inputTokens: 0, outputTokens: 0, inputTokenResponses: 0, outputTokenResponses: 0,
+  } };
 }
 
 export const AGENT_INSTRUCTIONS = `Operate only within fictional AutoService DMS at http://127.0.0.1:3000.
@@ -163,37 +193,36 @@ export async function saveAgentScreenshot(directory: string, filename: string, i
   await writeFile(join(directory, filename), image);
 }
 
+function screenshotReference(directory: string, filename: string) {
+  return relative(fileURLToPath(new URL("../", import.meta.url)), join(directory, filename)).replaceAll("\\", "/");
+}
+
 export async function runComputerAgent(page: Page, task: string, options: AgentOptions): Promise<AgentResult> {
   if (!task.trim() || !options.model.trim()) throw new Error("A task and model are required.");
-  const limits = { ...DEFAULT_AGENT_LIMITS, ...options.limits };
-  for (const value of Object.values(limits)) {
-    if (!Number.isSafeInteger(value) || value <= 0) throw new Error("Agent limits must be positive safe integers.");
-  }
-  if (limits.maxRuntimeMs > 2_147_483_647 || limits.apiTimeoutMs > 2_147_483_647) {
-    throw new Error("Runtime and request timeout must fit a Node.js timer.");
-  }
-  const now = options.now ?? (() => performance.now());
-  const started = now();
+  const budget = options.budget ?? createExecutionBudget(options.limits, options.now);
+  const { limits, now, startedAt: started, stats } = budget;
+  const legStarted = now();
   const log = options.log ?? console.log;
   const controller = new AbortController();
   const cancel = () => controller.abort(new AgentStop("cancelled", "Agent run cancelled."));
   options.signal?.addEventListener("abort", cancel, { once: true });
   if (options.signal?.aborted) cancel();
   const expire = () => controller.abort(new AgentStop("runtime_limit", "Total agent runtime limit reached."));
-  const timer = setTimeout(expire, limits.maxRuntimeMs);
-  const stats: AgentResult["stats"] = { requests: 0, actions: 0, screenshotFeedback: 0, elapsedMs: 0, inputTokens: 0, outputTokens: 0, inputTokenResponses: 0, outputTokenResponses: 0 };
+  const timer = setTimeout(expire, Math.max(1, limits.maxRuntimeMs - (now() - started)));
   let apiFailure: ApiFailureKind | undefined;
   let directory = "";
   let finalMessage = "";
+  let latestScreenshot: string | undefined;
   const check = () => {
     if (now() - started >= limits.maxRuntimeMs) expire();
     controller.signal.throwIfAborted();
     assertSafePage(page);
   };
   const finish = (reason: TerminationReason, message: string): AgentResult => {
-    stats.elapsedMs = Math.round(now() - started);
+    stats.elapsedMs += Math.round(now() - legStarted);
     log(`Termination: ${reason}. ${message} Elapsed: ${stats.elapsedMs} ms. Requests: ${stats.requests}; executed actions: ${stats.actions}; tokens in/out: ${stats.inputTokenResponses ? stats.inputTokens : "unavailable"}/${stats.outputTokenResponses ? stats.outputTokens : "unavailable"}.`);
-    return { terminationReason: reason, message, finalMessage, screenshotDirectory: directory, apiFailure, stats: { ...stats } };
+    return { terminationReason: reason, modelTerminationReason: reason, modelFinalMessage: finalMessage,
+      message, finalMessage, screenshotDirectory: directory, apiFailure, stats: { ...stats } };
   };
 
   try {
@@ -206,6 +235,7 @@ export async function runComputerAgent(page: Page, task: string, options: AgentO
     const initial = await abortable(captureScreenshot(page), controller.signal);
     check();
     await abortable(saveAgentScreenshot(directory, "initial.png", initial), controller.signal);
+    latestScreenshot = screenshotReference(directory, "initial.png");
     let input: ResponseInput = [{ role: "user", content: [
       { type: "input_text", text: `Observe the current screen first, then perform this task:\n${task}` },
       { type: "input_image", image_url: screenshotOutput(initial).image_url, detail: "original" },
@@ -278,6 +308,8 @@ export async function runComputerAgent(page: Page, task: string, options: AgentO
       try {
         image = await abortable(executeActions(page, call.actions, {
           signal: controller.signal, check,
+          observe: options.observe,
+          onActionStatus: (actionType, status) => options.audit?.record({ event: "action", actionType, status, batch: stats.requests, screenshot: latestScreenshot }),
           onActionExecuted: () => {
             // An already issued operation may settle after cancellation.
             if (!controller.signal.aborted) {
@@ -287,11 +319,23 @@ export async function runComputerAgent(page: Page, task: string, options: AgentO
           },
         }), controller.signal);
       } catch (error) {
+        if (error instanceof WorkflowInterruption) {
+          check();
+          const interrupted = await abortable(captureScreenshot(page), controller.signal);
+          check();
+          await abortable(saveAgentScreenshot(directory, "interrupted.png", interrupted), controller.signal);
+          const reference = screenshotReference(directory, "interrupted.png");
+          options.audit?.attachScreenshot(stats.requests, reference);
+          options.audit?.record({ event: "interruption", screenshot: reference });
+          throw new AgentStop("interrupted", error.message);
+        }
         if (error instanceof AgentStop) throw error;
         throw new AgentStop("execution_error", "Browser action execution failed. The batch may be partially applied and will not be replayed.");
       }
       check();
       await abortable(saveAgentScreenshot(directory, `feedback-${stats.requests}.png`, image), controller.signal);
+      latestScreenshot = screenshotReference(directory, `feedback-${stats.requests}.png`);
+      options.audit?.attachScreenshot(stats.requests, latestScreenshot);
       input = [{ type: "computer_call_output", call_id: call.id, output: screenshotOutput(image) }];
       previousId = inspected.id;
       feedbackCallId = call.id;

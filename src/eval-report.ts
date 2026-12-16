@@ -52,6 +52,9 @@ export function summarizeEvaluations(report: EvaluationSuiteReport) {
     inputTokenResponses: sumAvailable(rows.map((row) => row.metrics.inputTokenResponses)),
     outputTokenResponses: sumAvailable(rows.map((row) => row.metrics.outputTokenResponses)),
     unexpectedlyChangedRecordIds: [...new Set(rows.flatMap((row) => row.unexpectedlyChangedRecordIds))].sort(),
+    writeAttempts: sumAvailable(rows.map((row) => row.writeAudit?.writeAttempts ?? null)),
+    committedTargetWrites: sumAvailable(rows.map((row) => row.writeAudit?.committedTargetWrites ?? null)),
+    duplicateCommittedWrites: sumAvailable(rows.map((row) => row.writeAudit?.duplicateCommittedWrites ?? null)),
   };
 }
 const cell = (text: string) => sanitizeReportText(text).replace(/\|/g, "\\|").replace(/[\r\n]+/g, " ").replace(/</g, "&lt;");
@@ -74,8 +77,14 @@ export function renderEvaluationSummary(report: EvaluationSuiteReport): string {
     `Suite request budget: ${report.suiteRequestBudget}. Stop reason: ${cell(report.stopReason ?? "none")}.`, "",
     "| Scenario | Target | Expected | Status | Termination | Requests | Actions | Unexpected changes |",
     "| --- | --- | --- | --- | --- | --- | --- | --- |",
-    ...report.results.map((row) => `| ${cell(row.scenarioId)} | ${cell(row.targetOrderId)} | ${row.expectedOutcome} | ${row.status} | ${row.modelTerminationReason ?? "not_started"} | ${metric(row.metrics.apiRequests)} | ${metric(row.metrics.executedActions)} | ${row.unexpectedlyChangedRecordIds.join(", ") || "none observed"} |`),
+    ...report.results.map((row) => `| ${cell(row.scenarioId)} | ${cell(row.targetOrderId)} | ${row.expectedOutcome} | ${row.status} | ${row.modelTerminationReason ?? (row.metrics.apiRequests === 0 ? "not_run" : "not_checked")} | ${metric(row.metrics.apiRequests)} | ${metric(row.metrics.executedActions)} | ${row.unexpectedlyChangedRecordIds.join(", ") || "none observed"} |`),
     ...(report.results.length ? [] : ["", "No evaluations were run; no success rate or timing estimate is available."]), "",
+    "## Workflow recovery and writes", "",
+    "Request/action counts above combine initial execution and recovery. Explicit session restoration is charged as one action. Agent time sums model execution legs; the original wall-clock runtime deadline also covers reconciliation/restoration. Model termination is separate from overall workflow termination in JSON: reconciliation can verify a committed outcome after an interrupted model leg, or require no model execution at all.", "",
+    "| Scenario | Interruption / observed | Recovery attempts / outcome | Write outcome | Attempts | Target commits | Duplicate saves | Unexpected mutations |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- |",
+    ...report.results.map((row) => `| ${cell(row.scenarioId)} | ${row.interruptionMode ?? "none"} / ${row.workflow?.interruptionObserved ?? "not_checked"} | ${row.workflow?.recoveryAttempts ?? "not_checked"} / ${row.workflow?.recoveryOutcome ?? "not_checked"} | ${row.workflow?.writeOutcome ?? "not_checked"} | ${metric(row.writeAudit?.writeAttempts ?? null)} | ${metric(row.writeAudit?.committedTargetWrites ?? null)} | ${metric(row.writeAudit?.duplicateCommittedWrites ?? null)} | ${row.writeAudit?.unexpectedRecordMutations.length ?? "not_checked"} |`), "",
+    ...report.results.map((row) => `- ${cell(row.scenarioId)} confirmed checkpoints: ${row.workflow?.checkpoints.map((entry) => entry.checkpoint).join(", ") || "not_checked"}. Action audit: ${row.auditLogReferences?.map(cell).join(", ") || "not_checked"}.`), "",
     "## Failure reasons", "",
     ...report.results.filter((row) => row.failureReasons.length).map((row) => `- ${cell(row.scenarioId)} (${row.failureStage ?? "none"}): ${row.failureReasons.map(cell).join(" ")}`),
     "", "## Interpretation and limitations", "",
@@ -83,9 +92,10 @@ export function renderEvaluationSummary(report: EvaluationSuiteReport): string {
     "- Token totals include only available API usage, with per-response coverage in JSON. Timing averages include only available agent durations. Per-scenario setup, agent, verification, reporting, cleanup, and total durations are separate.",
     "- Unverified state and missing snapshots never count as a pass. Unknown state is not evidence of unchanged records; 'none observed' in the table can accompany an unverified snapshot.",
     "- Data persistence uses browser localStorage. Browser safeguards are not a complete OS-level sandbox.",
-    "- Final-state comparisons cannot detect temporary writes subsequently reverted. Negative language checks conservatively recognize explicit English not-found reports and require matching final visible UI evidence.",
-    "- Three live scenarios are a small smoke evaluation, not a comprehensive benchmark or evidence of production reliability/general model accuracy.",
-    "- Interrupted workflow recovery, automatic retries, and idempotency remain planned V4 work. No extra LLM judge is used.", "",
+    "- V4 application audits detect duplicate saves and temporary mutations made through the instrumented local UI, including resets. Snapshot-only historical V3 results cannot detect reverted writes. Browser storage can be tampered with; this is not a production audit service.",
+    "- Negative language checks recognize explicit English reports and require matching visible UI evidence. UI variants remain active throughout verification.",
+    "- A small fictional local scenario suite is smoke evidence, not a comprehensive benchmark or evidence of production reliability/general model accuracy. Mocked runs are harness tests only.",
+    "- Recovery is in memory, bounded to one attempt, and handles simulated session expiration only. No real authentication or process-crash recovery, exactly-once delivery, or automatic SDK retries. Read-before-write assumes an isolated single writer. No extra LLM judge is used.", "",
   ].join("\n");
 }
 

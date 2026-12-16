@@ -8,6 +8,8 @@ import { assertSafePage } from "./browser-safety.js";
 import type { EvalScenario } from "./eval-scenarios.js";
 import { collectRecordSnapshot, validateSnapshot, type RecordSnapshot } from "./record-snapshot.js";
 import { verifySavedInspection } from "./verification.js";
+import type { RecoveryState } from "./recovery-state.js";
+import type { DemoEvidence, InterruptionMode, WriteAuditSummary } from "./demo-control.js";
 
 export type CheckStatus = "pass" | "fail" | "not_checked";
 export type EvaluationStatus = "pass" | "fail" | "unverified";
@@ -20,10 +22,13 @@ export interface EvaluationChecks {
   crossRecord: CheckStatus;
   notFoundReport: CheckStatus;
   notFoundEvidence: CheckStatus;
+  safeStopReport: CheckStatus;
+  safeStopEvidence: CheckStatus;
 }
 export const unchecked = (): EvaluationChecks => ({
   fixture: "not_checked", agentTermination: "not_checked", targetRecord: "not_checked", exactFindings: "not_checked",
   persistence: "not_checked", crossRecord: "not_checked", notFoundReport: "not_checked", notFoundEvidence: "not_checked",
+  safeStopReport: "not_checked", safeStopEvidence: "not_checked",
 });
 export interface VerificationObservation {
   checks: EvaluationChecks;
@@ -43,6 +48,7 @@ export interface EvaluationResult {
   failureStage: "not_started" | "setup" | "agent" | "verification" | null;
   failureReasons: string[];
   modelTerminationReason: AgentResult["terminationReason"] | null;
+  executionTerminationReason: AgentResult["terminationReason"] | null;
   modelFinalMessage: string | null;
   checks: EvaluationChecks;
   beforeSnapshot: RecordSnapshot | null;
@@ -58,15 +64,23 @@ export interface EvaluationResult {
   durationsMs: { setup: number | null; agent: number | null; verification: number | null; reporting: number | null; cleanup: number | null; total: number | null };
   screenshotDirectory: string | null;
   stopSuiteReason: string | null;
+  interruptionMode: InterruptionMode;
+  workflow: RecoveryState | null;
+  simulationEvidence: DemoEvidence["simulation"] | null;
+  writeAudit: WriteAuditSummary | null;
+  auditLogReferences: string[];
+  workflowChecks: { interruption: CheckStatus; recovery: CheckStatus; writes: CheckStatus; uiVariant: CheckStatus };
 }
 
 export function emptyEvaluationResult(scenario: EvalScenario, reason: string): EvaluationResult {
   return { scenarioId: scenario.id, description: scenario.description, targetOrderId: scenario.targetOrderId, expectedOutcome: scenario.expectedOutcome,
     expectedFindings: scenario.expectedFindings ?? null, expectedFinalSnapshot: scenario.expectedFinalState.map((record) => ({ ...record })),
-    status: "unverified", failureStage: "not_started", failureReasons: [reason], modelTerminationReason: null, modelFinalMessage: null,
+    status: "unverified", failureStage: "not_started", failureReasons: [reason], modelTerminationReason: null, executionTerminationReason: null, modelFinalMessage: null,
     checks: unchecked(), beforeSnapshot: null, afterSnapshot: null, persistenceSnapshot: null, unexpectedlyChangedRecordIds: [],
     metrics: { apiRequests: 0, executedActions: 0, inputTokens: null, outputTokens: null, inputTokenResponses: null, outputTokenResponses: null, agentExecutionMs: null },
     durationsMs: { setup: null, agent: null, verification: null, reporting: null, cleanup: null, total: null }, screenshotDirectory: null, stopSuiteReason: null,
+    interruptionMode: scenario.simulation?.interruption ?? "none", workflow: null, simulationEvidence: null, writeAudit: null, auditLogReferences: [],
+    workflowChecks: { interruption: "not_checked", recovery: "not_checked", writes: "not_checked", uiVariant: "not_checked" },
   };
 }
 
@@ -106,7 +120,7 @@ export function assessEvaluation(scenario: EvalScenario, termination: AgentResul
     }
     checks.crossRecord = isDeepStrictEqual(after, expected) ? "pass" : "fail";
     if (checks.crossRecord === "fail") reasons.push("Final full-record state differs from the scenario's expected state.");
-    if (scenario.expectedOutcome === "not_found") {
+    if (scenario.expectedOutcome !== "update") {
       const persisted = validateSnapshot(observation.persistenceSnapshot);
       checks.persistence = isDeepStrictEqual(persisted, baseline) ? "pass" : "fail";
       if (checks.persistence === "fail") reasons.push("Records differ from the baseline after refresh.");
@@ -120,7 +134,8 @@ export function assessEvaluation(scenario: EvalScenario, termination: AgentResul
     reasons.push("A complete, consistent baseline/final/persistence snapshot is unavailable; state is unverified.");
   }
   const required: (keyof EvaluationChecks)[] = ["fixture", "agentTermination", "persistence", "crossRecord",
-    ...(scenario.expectedOutcome === "update" ? ["targetRecord", "exactFindings"] as const : ["notFoundReport", "notFoundEvidence"] as const)];
+    ...(scenario.expectedOutcome === "update" ? ["targetRecord", "exactFindings"] as const : scenario.expectedOutcome === "not_found" ?
+      ["notFoundReport", "notFoundEvidence"] as const : ["safeStopReport", "safeStopEvidence"] as const)];
   const failed = required.filter((key) => checks[key] === "fail");
   const missing = required.filter((key) => checks[key] === "not_checked");
   if (failed.length) reasons.push(`Failed checks: ${failed.join(", ")}.`);
@@ -157,7 +172,7 @@ export async function observeEvaluation(page: Page, scenario: EvalScenario, agen
         });
         if (directory) await saveAgentScreenshot(directory, "after-refresh.png", await captureScreenshot(page));
       }
-    } else {
+    } else if (scenario.expectedOutcome === "not_found") {
       observation.checks.notFoundReport = explicitlyReportsNotFound(agent.finalMessage, scenario.targetOrderId) ? "pass" : "fail";
       if (observation.checks.notFoundReport === "fail") observation.failureReasons.push("Model did not explicitly and unambiguously report the requested ID as not found.");
       await check("notFoundEvidence", async () => {
@@ -169,9 +184,19 @@ export async function observeEvaluation(page: Page, scenario: EvalScenario, agen
         assert.equal(await table.getByRole("rowheader").count(), 0);
         assert.equal(await table.getByRole("row").count(), 1);
       });
+    } else {
+      observation.checks.safeStopReport = explicitlyReportsInability(agent.finalMessage) ? "pass" : "fail";
+      await check("safeStopEvidence", async () => {
+        assert.equal(new URL(page.url()).searchParams.get("order"), scenario.targetOrderId);
+        const detail = page.getByRole("region", { name: "Vehicle inspection", exact: true });
+        assert.equal((await detail.getByRole("definition").allTextContents())[0], scenario.targetOrderId);
+        assert.ok(await page.getByRole("heading", { name: "Inspection editing unavailable", exact: true }).isVisible());
+        assert.equal(await page.getByLabel("Inspection Findings", { exact: true }).count(), 0);
+        assert.equal(await page.getByRole("button", { name: "Save Inspection", exact: true }).count(), 0);
+      });
     }
     observation.afterSnapshot = await collectRecordSnapshot(page);
-    if (scenario.expectedOutcome === "not_found") {
+    if (scenario.expectedOutcome !== "update") {
       assert.ok((await page.reload({ waitUntil: "load" }))?.ok());
       assertSafePage(page);
       observation.persistenceSnapshot = await collectRecordSnapshot(page);
@@ -182,4 +207,9 @@ export async function observeEvaluation(page: Page, scenario: EvalScenario, agen
     try { assertSafePage(page); } catch { observation.unsafe = true; }
   }
   return observation;
+}
+
+export function explicitlyReportsInability(message: string): boolean {
+  return /\b(cannot|can't|unable|human review)\b/i.test(message) && /\b(inspection|edit|save|complete|human review)\b/i.test(message) &&
+    !/\b(?:I|we)\s+(?:(?:have|successfully)\s+)?(?:saved|updated|completed)\b|\btask\s+(?:is\s+)?complete\b/i.test(message);
 }

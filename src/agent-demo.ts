@@ -7,11 +7,13 @@ import { captureScreenshot, launchBrowser } from "./browser.js";
 import { verifySavedInspection } from "./verification.js";
 import { buildInspectionTask, parseAgentDemoArgs, validateInspectionTask, type InspectionTask } from "./demo-options.js";
 import { resolveBrowserOptions, type BrowserLaunchOptions } from "./browser-options.js";
+import { runWorkflow } from "./workflow.js";
 
 type DemoBrowser = { page: Page; close(): Promise<void> };
 
 export async function runAgentDemo(options: AgentOptions & Partial<InspectionTask> & BrowserLaunchOptions & {
   launch?: (options: BrowserLaunchOptions) => Promise<DemoBrowser>;
+  runTask?: typeof runComputerAgent;
 }) {
   const requested = validateInspectionTask(options);
   const task = buildInspectionTask(requested);
@@ -26,8 +28,11 @@ export async function runAgentDemo(options: AgentOptions & Partial<InspectionTas
     log(`Fresh isolated mock application loaded at the repair order list. Requested order: ${requested.orderId}.`);
 
     // The agent captures/saves the initial screen before its first API request.
-    const result = await runComputerAgent(page, task, options);
-    log(`Model completion: ${result.terminationReason === "model_completed" ? "stopped with a final message (unverified)" : "not completed"}. Execution termination: ${result.terminationReason}.`);
+    const result = await (options.runTask ?? ((page, task, agentOptions) => runWorkflow(page, task, {
+      ...agentOptions, targetOrderId: requested.orderId, findings: requested.findings, scenarioId: "agent-demo",
+    })))(page, task, options);
+    const modelTermination = result.modelTerminationReason === undefined ? result.terminationReason : result.modelTerminationReason;
+    log(`Model completion: ${modelTermination === null ? "not run (already satisfied)" : modelTermination === "model_completed" ? "stopped with a final message (unverified)" : "not completed"}. Workflow termination: ${result.terminationReason}.`);
     let verified = false;
     let persistenceVerified = false;
     try {

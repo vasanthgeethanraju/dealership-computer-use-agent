@@ -33,7 +33,8 @@ async function fixture(t: TestContext, replies: unknown[] = [response()]) {
     if (!replies.length) throw new Error("Unexpected mock API request");
     return replies.shift();
   } };
-  const options: AgentOptions = { model: "test-native-model", api, screenshotRoot, log: (line) => logs.push(line) };
+  // Agent-core unit tests keep a mocked read-only UI; real V4 workflow coverage uses Chromium.
+  const options: AgentOptions & { runTask: typeof runComputerAgent } = { model: "test-native-model", api, screenshotRoot, log: (line) => logs.push(line), runTask: runComputerAgent };
   const run = (overrides: Partial<AgentOptions> = {}) => runComputerAgent(browser.page, "Save only the provided fictional finding.", { ...options, ...overrides });
   return { ...browser, requests, requestOptions, logs, options, run };
 }
